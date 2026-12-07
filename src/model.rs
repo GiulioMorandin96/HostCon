@@ -21,9 +21,20 @@ pub enum Protocol {
     Web,
     /// A Telnet session in a terminal, through the Windows Telnet client.
     Telnet,
+    /// A remote desktop over VNC, in a viewer installed apart (TightVNC, TigerVNC…).
+    Vnc,
 }
 
 impl Protocol {
+    /// Every protocol, in the order the interface lists them.
+    pub const ALL: [Protocol; 5] = [
+        Protocol::Rdp,
+        Protocol::Ssh,
+        Protocol::Telnet,
+        Protocol::Vnc,
+        Protocol::Web,
+    ];
+
     /// For `Web` the HTTPS port: see `Host::default_port` for plain HTTP.
     pub fn default_port(self) -> u16 {
         match self {
@@ -31,11 +42,13 @@ impl Protocol {
             Protocol::Ssh => 22,
             Protocol::Web => 443,
             Protocol::Telnet => 23,
+            Protocol::Vnc => 5900,
         }
     }
 
     /// Whether a credential profile means anything for the protocol. A web page signs in
-    /// through the browser, and the Telnet client cannot be handed a password.
+    /// through the browser; the Telnet client and the VNC viewers cannot be handed a
+    /// password (the VNC viewer asks for it).
     pub fn uses_profile(self) -> bool {
         matches!(self, Protocol::Rdp | Protocol::Ssh)
     }

@@ -39,6 +39,7 @@ fn opened(recorder: &Recorder) -> Vec<String> {
             Job::Rdp(job) | Job::EmbeddedRdp(job) => job.host.name.clone(),
             Job::Ssh(job) | Job::EmbeddedSsh(job) => job.host.name.clone(),
             Job::Web(job) => job.host.name.clone(),
+            Job::Vnc(job) => job.host.name.clone(),
         })
         .collect()
 }
@@ -420,7 +421,7 @@ fn the_import_preview_says_what_comes_in_and_imports_on_confirm() {
     harness.state_mut().dialog = Some(Dialog::Import(plan));
     harness.run();
     harness.get_by_label(text::import_title(false));
-    harness.get_by_label(&text::import_hosts(2, 0, 0));
+    harness.get_by_label("Connessioni: 2 (2 RDP, 0 SSH)");
     harness.get_by_label(&text::import_users_without_password(2));
 
     harness.get_by_label(text::IMPORT_CONFIRM).click();

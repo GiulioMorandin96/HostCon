@@ -21,7 +21,7 @@ use crate::session::embedded::{
 use crate::session::terminal::{GridSize, Terminal};
 use crate::session::{
     ExternalLauncher, Launcher, Login, Notice, Placement, RdpJob, Recorder, SessionError, SshJob,
-    WebJob,
+    VncJob, WebJob,
 };
 use crate::terminal_view::TerminalView;
 use crate::view::Filter;
@@ -332,6 +332,8 @@ pub struct HostConApp {
 pub struct SettingsForm {
     pub reachability: bool,
     pub theme: Theme,
+    /// Path of the VNC viewer; empty looks for a known one.
+    pub vnc_viewer: String,
     pub error: Option<String>,
 }
 
@@ -500,6 +502,7 @@ impl HostConApp {
                 self.dialog = Some(Dialog::Settings(SettingsForm {
                     reachability: self.settings.reachability,
                     theme: self.settings.theme,
+                    vnc_viewer: self.settings.vnc_viewer.clone().unwrap_or_default(),
                     error: None,
                 }));
             }
@@ -629,15 +632,17 @@ impl HostConApp {
             Protocol::Rdp => self.open_rdp_tab(host),
             Protocol::Ssh | Protocol::Telnet => self.open_ssh_tab(host),
             Protocol::Web => self.open_web(host),
+            Protocol::Vnc => self.open_vnc(host),
         }
     }
 
-    /// RDP in `mstsc`, SSH and Telnet in Windows Terminal, web pages in the browser as always.
+    /// RDP in `mstsc`, SSH and Telnet in Windows Terminal; web and VNC open outside anyway.
     fn open_external(&mut self, host: Host) {
         match host.protocol {
             Protocol::Rdp => self.open_rdp_external(host),
             Protocol::Ssh | Protocol::Telnet => self.open_ssh_external(host),
             Protocol::Web => self.open_web(host),
+            Protocol::Vnc => self.open_vnc(host),
         }
     }
 
@@ -915,6 +920,12 @@ impl HostConApp {
         }
     }
 
+    /// Opens the host in the VNC viewer set in the settings, or a known one installed.
+    fn open_vnc(&mut self, host: Host) {
+        let viewer = self.settings.vnc_viewer.clone();
+        self.launcher.open_vnc(VncJob { host, viewer });
+    }
+
     /// Opens the host's page in the default browser: web hosts never get a tab.
     fn open_web(&mut self, host: Host) {
         self.launcher.open_web(WebJob { host });
@@ -1115,6 +1126,8 @@ impl HostConApp {
                 let mut settings = self.settings.clone();
                 settings.reachability = form.reachability;
                 settings.theme = form.theme;
+                settings.vnc_viewer =
+                    Some(form.vnc_viewer.trim().to_owned()).filter(|v| !v.is_empty());
                 let saved = match &self.settings_path {
                     Some(path) => store::save_settings(path, &settings),
                     None => Ok(()),
@@ -1410,6 +1423,7 @@ mod tests {
         fn open_rdp(&mut self, _job: RdpJob) {}
         fn open_ssh(&mut self, _job: SshJob) {}
         fn open_web(&mut self, _job: WebJob) {}
+        fn open_vnc(&mut self, _job: VncJob) {}
         fn embed_rdp(
             &mut self,
             _job: RdpJob,
@@ -1988,7 +2002,7 @@ mod tests {
         InheritUsername="true" InheritPassword="true" />
     <Node Name="web" Type="Connection" Hostname="web.lab.test" Protocol="SSH2" Username="root" />
   </Node>
-  <Node Name="vnc" Type="Connection" Hostname="vnc.lab.test" Protocol="VNC" />
+  <Node Name="raw" Type="Connection" Hostname="raw.lab.test" Protocol="RAW" />
 </mrng:Connections>"#
             ),
         )
@@ -2083,6 +2097,34 @@ mod tests {
 
         app.apply(Action::OpenExternal(id));
         assert!(recorded_ssh(&recorder).user.is_none());
+    }
+
+    #[test]
+    fn a_vnc_host_opens_outside_with_the_viewer_of_the_settings() {
+        let recorder = Recorder::default();
+        let mut app = app().with_launcher(Box::new(recorder.clone()));
+        app.apply(Action::ShowSettings);
+        let Some(Dialog::Settings(form)) = &mut app.dialog else {
+            panic!("no settings");
+        };
+        form.vnc_viewer = r"  D:\vnc\viewer.exe ".into();
+        app.apply(Action::ConfirmDialog);
+        assert_eq!(
+            app.settings.vnc_viewer.as_deref(),
+            Some(r"D:\vnc\viewer.exe")
+        );
+
+        let id = app
+            .catalog
+            .add_host(Host::new("pc", "pc.lab.test", Protocol::Vnc))
+            .unwrap();
+        app.apply(Action::OpenHost(id));
+        let jobs = recorder.jobs.lock().unwrap();
+        let [Job::Vnc(job)] = jobs.as_slice() else {
+            panic!("not VNC: {jobs:?}");
+        };
+        assert_eq!(job.viewer.as_deref(), Some(r"D:\vnc\viewer.exe"));
+        assert!(app.tabs.is_empty());
     }
 
     #[test]
