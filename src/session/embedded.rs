@@ -111,6 +111,11 @@ pub trait EmbeddedSession {
     fn screen(&self) -> Option<PixelRect>;
     /// Readable explanation of a disconnection reason.
     fn disconnect_text(&self, reason: i32) -> String;
+    /// A small picture of the remote desktop as shown now; only while it is on screen.
+    /// `None` when it cannot be taken or shows nothing yet.
+    fn snapshot(&self) -> Option<crate::preview::Thumbnail> {
+        None
+    }
 }
 
 /// A session that draws nothing and reports nothing: what tests get.

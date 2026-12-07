@@ -6,6 +6,7 @@ pub mod askpass;
 pub mod file_dialog;
 pub mod import;
 pub mod model;
+pub mod preview;
 pub mod reachability;
 pub mod secrets;
 pub mod session;

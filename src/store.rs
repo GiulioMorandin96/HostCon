@@ -1,6 +1,8 @@
 //! Reads and writes the catalog as `connections.toml` and the app's settings as
 //! `settings.toml`, in `%APPDATA%\HostCon`.
 //! Writes are atomic (temporary file + rename) and keep the previous file as `.bak`.
+//! Also keeps the previews of the remote desktops, in `%LOCALAPPDATA%\HostCon\previews`:
+//! pictures that can be thrown away, so no `.bak` for them.
 //! Knows nothing about the UI or the credential store: the files never hold secrets.
 
 use std::fs;
@@ -9,17 +11,21 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
-use crate::model::{Catalog, FORMAT_VERSION, ModelError};
+use crate::model::{Catalog, FORMAT_VERSION, Id, ModelError};
+use crate::preview::{self, Thumbnail};
 use crate::settings::{SETTINGS_VERSION, Settings};
 
 const FILE_NAME: &str = "connections.toml";
 const SETTINGS_FILE_NAME: &str = "settings.toml";
 const APP_FOLDER: &str = "HostCon";
+const PREVIEWS_FOLDER: &str = "previews";
 
 #[derive(Debug, Error)]
 pub enum StoreError {
     #[error("the APPDATA folder is not defined")]
     NoAppData,
+    #[error("the LOCALAPPDATA folder is not defined")]
+    NoLocalAppData,
     #[error("cannot access {path}: {source}")]
     Io { path: PathBuf, source: io::Error },
     #[error("{path} is not valid: {source}")]
@@ -56,6 +62,73 @@ fn app_folder() -> Result<PathBuf, StoreError> {
         .filter(|v| !v.is_empty())
         .ok_or(StoreError::NoAppData)?;
     Ok(PathBuf::from(appdata).join(APP_FOLDER))
+}
+
+/// `%LOCALAPPDATA%\HostCon\previews`: local to this PC, like a cache.
+pub fn previews_folder() -> Result<PathBuf, StoreError> {
+    let local = std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .ok_or(StoreError::NoLocalAppData)?;
+    Ok(PathBuf::from(local).join(APP_FOLDER).join(PREVIEWS_FOLDER))
+}
+
+/// Saves the preview of a host, replacing the one it had.
+pub fn save_preview(folder: &Path, host: Id, thumbnail: &Thumbnail) -> Result<(), StoreError> {
+    fs::create_dir_all(folder).map_err(|e| io_error(folder, e))?;
+    let path = folder.join(preview::file_name(host));
+    let temporary = with_suffix(&path, ".tmp");
+    fs::write(&temporary, thumbnail.to_bmp()).map_err(|e| io_error(&temporary, e))?;
+    fs::rename(&temporary, &path).map_err(|e| io_error(&path, e))
+}
+
+/// The previews of these hosts that are on disk. A missing or damaged file is no preview.
+pub fn load_previews(folder: &Path, hosts: &[Id]) -> Vec<(Id, Thumbnail)> {
+    hosts
+        .iter()
+        .filter_map(|&host| {
+            let bytes = fs::read(folder.join(preview::file_name(host))).ok()?;
+            Thumbnail::from_bmp(&bytes).ok().map(|t| (host, t))
+        })
+        .collect()
+}
+
+/// Removes the preview of a host; one that is not there is not an error.
+pub fn delete_preview(folder: &Path, host: Id) -> Result<(), StoreError> {
+    let path = folder.join(preview::file_name(host));
+    match fs::remove_file(&path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(io_error(&path, error)),
+        _ => Ok(()),
+    }
+}
+
+/// Removes the previews of every host but these. Other files in the folder are left alone.
+pub fn prune_previews(folder: &Path, keep: &[Id]) -> Result<(), StoreError> {
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(io_error(folder, error)),
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let host = name
+            .to_str()
+            .and_then(|n| n.strip_suffix(".bmp"))
+            .and_then(|n| n.parse::<Id>().ok());
+        if let Some(host) = host
+            && !keep.contains(&host)
+        {
+            delete_preview(folder, host)?;
+        }
+    }
+    Ok(())
+}
+
+/// Removes every preview, with their folder.
+pub fn delete_previews(folder: &Path) -> Result<(), StoreError> {
+    match fs::remove_dir_all(folder) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(io_error(folder, error)),
+        _ => Ok(()),
+    }
 }
 
 /// Loads the settings. A missing file gives the defaults; a missing value takes its default.
@@ -202,6 +275,29 @@ mod tests {
         web.port = Some(2222);
         catalog.add_host(web).unwrap();
         catalog
+    }
+
+    #[test]
+    fn previews_are_saved_read_back_and_removed() {
+        let dir = TempDir::new("previews");
+        let folder = dir.0.join("previews");
+        let thumb = Thumbnail::from_bgra(2, 1, &[1, 2, 3, 0, 4, 5, 6, 0]).unwrap();
+        save_preview(&folder, 7, &thumb).unwrap();
+        fs::write(folder.join(preview::file_name(8)), b"rubbish").unwrap();
+        // 9 has no file, 8 a damaged one: neither is a preview.
+        assert_eq!(load_previews(&folder, &[7, 8, 9]), [(7, thumb.clone())]);
+        delete_preview(&folder, 7).unwrap();
+        delete_preview(&folder, 9).unwrap();
+        assert!(load_previews(&folder, &[7]).is_empty());
+        save_preview(&folder, 7, &thumb).unwrap();
+        save_preview(&folder, 8, &thumb).unwrap();
+        fs::write(folder.join("note.txt"), b"x").unwrap();
+        prune_previews(&folder, &[8]).unwrap();
+        assert_eq!(load_previews(&folder, &[7, 8]), [(8, thumb.clone())]);
+        assert!(folder.join("note.txt").exists());
+        delete_previews(&folder).unwrap();
+        assert!(!folder.exists());
+        delete_previews(&folder).unwrap();
     }
 
     #[test]

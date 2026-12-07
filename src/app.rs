@@ -3,6 +3,7 @@
 //! RDP and SSH hosts open in tabs, inside the window (the RDP control, or a terminal).
 //! «Apri in finestra esterna» opens them in `mstsc` or in Windows Terminal.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
@@ -14,6 +15,7 @@ use crate::reachability::{Reach, Reachability, Target};
 use crate::settings::{Settings, Theme};
 
 use crate::model::{Catalog, Host, Id, Protocol, RdpOptions, SshOptions, WebOptions};
+use crate::preview::Thumbnail;
 use crate::secrets::{self, MemoryVault, Profile, Vault, WindowsVault};
 use crate::session::embedded::{
     DesktopSize, EmbeddedSession, PixelRect, RdpEvent, desktop_size, ended_by_user,
@@ -31,6 +33,14 @@ pub const APP_NAME: &str = "HostCon";
 
 /// How long the tab must keep its size before the remote desktop follows it.
 const RESIZE_DELAY: Duration = Duration::from_millis(400);
+
+/// How long after sign-in the preview is taken: the remote desktop has drawn itself by then.
+/// [DA VERIFICARE] on a slow server.
+const SNAPSHOT_DELAY: Duration = Duration::from_secs(8);
+/// Leaving a tab takes a new preview only if the last one is older than this.
+const SNAPSHOT_AGAIN: Duration = Duration::from_secs(20);
+/// How many more times a blank picture is taken again, `SNAPSHOT_DELAY` apart.
+const SNAPSHOT_TRIES: u32 = 3;
 
 /// Window title shown to the user, e.g. "HostCon 0.1.0".
 pub fn title_with_version() -> String {
@@ -56,6 +66,14 @@ pub struct SessionTab {
     pending: Option<(DesktopSize, Instant)>,
     /// Detached to the whole screen.
     full_screen: bool,
+    /// When to take the preview of the remote desktop, a moment after sign-in.
+    snap_at: Option<Instant>,
+    /// When the last preview was taken.
+    snapped: Option<Instant>,
+    /// Pictures that came out blank since sign-in.
+    snap_tries: u32,
+    /// On screen at the last frame.
+    shown: bool,
 }
 
 impl SessionTab {
@@ -85,6 +103,37 @@ impl SessionTab {
             desktop: None,
             pending: None,
             full_screen: false,
+            snap_at: None,
+            snapped: None,
+            snap_tries: 0,
+            shown: false,
+        }
+    }
+
+    /// Takes the preview, if the session shows its desktop. A tab left or closed again
+    /// soon after the last picture keeps that one.
+    fn snapshot(&mut self, now: Instant, again_after: Duration) -> Option<Thumbnail> {
+        if !self.signed_in || self.full_screen {
+            return None;
+        }
+        if self
+            .snapped
+            .is_some_and(|at| now.saturating_duration_since(at) < again_after)
+        {
+            return None;
+        }
+        match self.session.as_ref()?.snapshot() {
+            Some(thumbnail) => {
+                self.snapped = Some(now);
+                self.snap_at = None;
+                Some(thumbnail)
+            }
+            // Nothing drawn yet (or a blank screen): a few more tries, then none.
+            None => {
+                self.snap_tries += 1;
+                self.snap_at = (self.snap_tries <= SNAPSHOT_TRIES).then(|| now + SNAPSHOT_DELAY);
+                None
+            }
         }
     }
 
@@ -327,6 +376,16 @@ pub struct HostConApp {
     quick_hosts: Vec<Host>,
     /// Id of the next of them, counted down from the top so it never meets a catalog id.
     next_quick_id: Id,
+    /// The previews of the remote desktops, ready to draw on the cards.
+    pub previews: HashMap<Id, egui::TextureHandle>,
+    /// Previews taken or read from disk, not yet turned into textures.
+    fresh_previews: Vec<(Id, Thumbnail)>,
+    /// Where the previews are kept; `None` when they must not be written (tests).
+    previews_folder: Option<PathBuf>,
+    /// The previews being read from disk, on a thread of their own.
+    previews_reading: Option<Receiver<Vec<(Id, Thumbnail)>>>,
+    /// Whether the previews on disk were read (or asked for) since they were turned on.
+    previews_read: bool,
 }
 
 /// What the bar at the bottom of the window says.
@@ -348,6 +407,7 @@ pub struct Message {
 pub struct SettingsForm {
     pub reachability: bool,
     pub theme: Theme,
+    pub previews: bool,
     /// Path of the VNC viewer; empty looks for a known one.
     pub vnc_viewer: String,
     pub error: Option<String>,
@@ -415,7 +475,7 @@ impl HostConApp {
                 app.show_error(text::settings_load_failed(&error.to_string()));
             }
         }
-        app
+        app.with_previews_folder(store::previews_folder().ok())
     }
 
     /// Uses these settings; with a path, changes to them are saved there.
@@ -489,7 +549,19 @@ impl HostConApp {
             reachability: Reachability::default(),
             quick_hosts: Vec::new(),
             next_quick_id: Id::MAX,
+            previews: HashMap::new(),
+            fresh_previews: Vec::new(),
+            previews_folder: None,
+            previews_reading: None,
+            previews_read: false,
         }
+    }
+
+    /// Keeps the previews in this folder (read at the first frame, written when taken).
+    pub fn with_previews_folder(mut self, folder: Option<PathBuf>) -> Self {
+        self.previews_folder = folder;
+        self.previews_read = false;
+        self
     }
 
     /// The main window, given by its handle: RDP sessions open inside it.
@@ -539,6 +611,7 @@ impl HostConApp {
                 self.dialog = Some(Dialog::Settings(SettingsForm {
                     reachability: self.settings.reachability,
                     theme: self.settings.theme,
+                    previews: self.settings.previews,
                     vnc_viewer: self.settings.vnc_viewer.clone().unwrap_or_default(),
                     error: None,
                 }));
@@ -850,6 +923,9 @@ impl HostConApp {
                     RdpEvent::LoginComplete => {
                         tab.signed_in = true;
                         tab.desktop = None;
+                        tab.snap_at = Some(Instant::now() + SNAPSHOT_DELAY);
+                        tab.snapped = None;
+                        tab.snap_tries = 0;
                     }
                     RdpEvent::Disconnected { reason, extended } => {
                         tab.signed_in = false;
@@ -889,11 +965,36 @@ impl HostConApp {
         };
         let in_tab = desktop_size(area, self.pixels_per_point);
         let now = Instant::now();
+        let mut taken = Vec::new();
         for (index, tab) in self.tabs.iter_mut().enumerate() {
+            if tab.session.is_none() {
+                tab.shown = false;
+                continue;
+            }
+            let visible = shown == Some(index);
+            // Only saved hosts get a preview: one from the search box has no card.
+            let previews = self.settings.previews && self.catalog.host(tab.host).is_some();
+            if previews {
+                // Leaving the tab: the desktop as the user last saw it, before it hides.
+                let due = tab.snap_at.is_some_and(|at| now >= at);
+                let picture = if tab.shown && !visible {
+                    tab.snapshot(now, SNAPSHOT_AGAIN)
+                } else if tab.shown && visible && due {
+                    tab.snapshot(now, Duration::ZERO)
+                } else {
+                    None
+                };
+                if let Some(picture) = picture {
+                    taken.push((tab.host, picture));
+                }
+                if visible && let Some(at) = tab.snap_at {
+                    ctx.request_repaint_after(at.saturating_duration_since(now));
+                }
+            }
+            tab.shown = visible;
             let Some(session) = &mut tab.session else {
                 continue;
             };
-            let visible = shown == Some(index);
             session.place(visible.then_some(area));
             // On the whole screen the control does not scale: the desktop takes the monitor's size.
             let wanted = match (tab.full_screen, session.screen()) {
@@ -921,6 +1022,121 @@ impl HostConApp {
                     ctx.request_repaint_after(RESIZE_DELAY);
                 }
             }
+        }
+        for (host, picture) in taken {
+            self.keep_preview(host, picture);
+        }
+    }
+
+    /// A preview just taken: shown on the card from the next frame, and written to disk on a
+    /// thread of its own.
+    fn keep_preview(&mut self, host: Id, picture: Thumbnail) {
+        if let Some(folder) = self.previews_folder.clone() {
+            let copy = picture.clone();
+            // A preview that cannot be written is simply missing next time: not worth a
+            // message. The same for a thread that cannot start.
+            let _ = std::thread::Builder::new()
+                .name("preview".into())
+                .spawn(move || store::save_preview(&folder, host, &copy));
+        }
+        self.fresh_previews.retain(|(id, _)| *id != host);
+        self.fresh_previews.push((host, picture));
+    }
+
+    /// Reads the previews on disk once they are on, and turns the new ones into textures.
+    fn collect_previews(&mut self, ctx: &egui::Context) {
+        if !self.settings.previews {
+            return;
+        }
+        if !self.previews_read {
+            self.previews_read = true;
+            if let Some(folder) = self.previews_folder.clone() {
+                let hosts: Vec<Id> = self
+                    .catalog
+                    .hosts()
+                    .iter()
+                    .filter(|h| h.protocol == Protocol::Rdp)
+                    .map(|h| h.id)
+                    .collect();
+                let (sender, receiver) = channel();
+                let waker = ctx.clone();
+                let started =
+                    std::thread::Builder::new()
+                        .name("previews".into())
+                        .spawn(move || {
+                            // Pictures of hosts gone meanwhile (the file edited by hand, say)
+                            // would end up on a new host with the same id.
+                            let _ = store::prune_previews(&folder, &hosts);
+                            let _ = sender.send(store::load_previews(&folder, &hosts));
+                            waker.request_repaint();
+                        });
+                if started.is_ok() {
+                    self.previews_reading = Some(receiver);
+                }
+            }
+        }
+        if let Some(receiver) = &self.previews_reading {
+            match receiver.try_recv() {
+                Ok(read) => {
+                    self.previews_reading = None;
+                    // One taken meanwhile is newer than the one on disk.
+                    for (host, picture) in read {
+                        if !self.fresh_previews.iter().any(|(id, _)| *id == host)
+                            && !self.previews.contains_key(&host)
+                        {
+                            self.fresh_previews.push((host, picture));
+                        }
+                    }
+                }
+                Err(TryRecvError::Disconnected) => self.previews_reading = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        for (host, picture) in self.fresh_previews.drain(..) {
+            let image = egui::ColorImage::from_rgba_unmultiplied(
+                [picture.width as usize, picture.height as usize],
+                &picture.rgba,
+            );
+            let texture = ctx.load_texture(
+                format!("preview-{host}"),
+                image,
+                egui::TextureOptions::LINEAR,
+            );
+            self.previews.insert(host, texture);
+        }
+    }
+
+    /// Forgets the previews of these hosts, on disk too: a host deleted, or now pointing
+    /// somewhere else. Ids are given again to new hosts, so the files must not stay.
+    fn forget_previews(&mut self, gone: Vec<Id>) {
+        if gone.is_empty() {
+            return;
+        }
+        self.fresh_previews.retain(|(id, _)| !gone.contains(id));
+        for id in &gone {
+            self.previews.remove(id);
+        }
+        if let Some(folder) = self.previews_folder.clone() {
+            let _ = std::thread::Builder::new()
+                .name("preview".into())
+                .spawn(move || {
+                    for id in gone {
+                        let _ = store::delete_preview(&folder, id);
+                    }
+                });
+        }
+    }
+
+    /// Previews turned off: none is shown or kept any more, the files go too.
+    fn drop_all_previews(&mut self) {
+        self.previews.clear();
+        self.fresh_previews.clear();
+        self.previews_reading = None;
+        self.previews_read = false;
+        if let Some(folder) = self.previews_folder.clone() {
+            let _ = std::thread::Builder::new()
+                .name("preview".into())
+                .spawn(move || store::delete_previews(&folder));
         }
     }
 
@@ -1012,7 +1228,16 @@ impl HostConApp {
         if index >= self.tabs.len() {
             return;
         }
-        self.tabs.remove(index);
+        let mut tab = self.tabs.remove(index);
+        // Closed while on screen: the desktop as the user last saw it.
+        if tab.shown
+            && self.settings.previews
+            && self.catalog.host(tab.host).is_some()
+            && let Some(picture) = tab.snapshot(Instant::now(), SNAPSHOT_AGAIN)
+        {
+            self.keep_preview(tab.host, picture);
+        }
+        drop(tab);
         self.active = match self.active {
             Some(active) if active == index => None,
             Some(active) if active > index => Some(active - 1),
@@ -1036,6 +1261,11 @@ impl HostConApp {
         };
         match dialog {
             Dialog::Host(mut form) => {
+                // Where the host pointed before: another machine makes its preview wrong.
+                let before = form
+                    .id
+                    .and_then(|id| self.catalog.host(id))
+                    .map(|h| (h.address.clone(), h.protocol));
                 let result = form.to_host().and_then(|host| {
                     let title = host.name.trim().to_owned();
                     let saved = match form.id {
@@ -1050,6 +1280,13 @@ impl HostConApp {
                     Ok((id, title)) => {
                         for tab in self.tabs.iter_mut().filter(|t| t.host == id) {
                             tab.title = title.clone();
+                        }
+                        let now = self
+                            .catalog
+                            .host(id)
+                            .map(|h| (h.address.clone(), h.protocol));
+                        if before.is_some() && before != now {
+                            self.forget_previews(vec![id]);
                         }
                         self.persist();
                         // A new connection with no profile, not even from its folder: offer
@@ -1096,11 +1333,18 @@ impl HostConApp {
             Dialog::DeleteHost(id) => {
                 if self.catalog.remove_host(id).is_ok() {
                     self.close_tabs_of_missing_hosts();
+                    self.forget_previews(vec![id]);
                     self.persist();
                 }
             }
             Dialog::DeleteFolder(id) => {
+                let before: Vec<Id> = self.catalog.hosts().iter().map(|h| h.id).collect();
                 if self.catalog.remove_folder(id).is_ok() {
+                    let gone = before
+                        .into_iter()
+                        .filter(|id| self.catalog.host(*id).is_none())
+                        .collect();
+                    self.forget_previews(gone);
                     if let Filter::Folder(shown) = self.filter
                         && self.catalog.folder(shown).is_none()
                     {
@@ -1163,6 +1407,7 @@ impl HostConApp {
                 let mut settings = self.settings.clone();
                 settings.reachability = form.reachability;
                 settings.theme = form.theme;
+                settings.previews = form.previews;
                 settings.vnc_viewer =
                     Some(form.vnc_viewer.trim().to_owned()).filter(|v| !v.is_empty());
                 let saved = match &self.settings_path {
@@ -1173,6 +1418,9 @@ impl HostConApp {
                     Ok(()) => {
                         if !settings.reachability {
                             self.reachability.stop();
+                        }
+                        if self.settings.previews && !settings.previews {
+                            self.drop_all_previews();
                         }
                         self.settings = settings;
                     }
@@ -1323,6 +1571,7 @@ impl HostConApp {
             self.apply(action);
         }
         self.place_sessions(&ctx);
+        self.collect_previews(&ctx);
         self.terminal_shortcuts(&ctx);
         self.apply_theme(&ctx);
         self.check_reachability(&ctx);
@@ -1425,6 +1674,9 @@ mod tests {
         placed: Arc<Mutex<Vec<Option<PixelRect>>>>,
         resized: Arc<Mutex<Vec<DesktopSize>>>,
         opened: Arc<Mutex<usize>>,
+        /// What `snapshot` gives, and how many times it was asked.
+        picture: Arc<Mutex<Option<Thumbnail>>>,
+        snapshots: Arc<Mutex<usize>>,
     }
 
     impl EmbeddedSession for Scripted {
@@ -1449,6 +1701,10 @@ mod tests {
         }
         fn disconnect_text(&self, reason: i32) -> String {
             format!("motivo {reason}")
+        }
+        fn snapshot(&self) -> Option<Thumbnail> {
+            *self.snapshots.lock().unwrap() += 1;
+            self.picture.lock().unwrap().clone()
         }
     }
 
@@ -1529,6 +1785,157 @@ mod tests {
         app.apply(Action::SelectTab(0));
         tick(&mut app);
         assert_eq!(scripted.last_place(), Some(area));
+    }
+
+    fn picture() -> Thumbnail {
+        Thumbnail::from_bgra(2, 1, &[1, 2, 3, 0, 4, 5, 6, 0]).unwrap()
+    }
+
+    /// `tick`, then the previews turned into textures, as `frame` does.
+    fn tick_previews(app: &mut HostConApp) {
+        let ctx = egui::Context::default();
+        app.collect_session_events();
+        app.place_sessions(&ctx);
+        app.collect_previews(&ctx);
+    }
+
+    /// Signed in, on screen, with the moment of the preview already come.
+    fn signed_in_and_due(app: &mut HostConApp, scripted: &Scripted) {
+        *scripted.picture.lock().unwrap() = Some(picture());
+        scripted.send(RdpEvent::LoginComplete);
+        tick_previews(app);
+        assert!(app.previews.is_empty(), "taken before the desktop is drawn");
+        app.tabs[0].snap_at = Some(Instant::now() - Duration::from_millis(1));
+    }
+
+    #[test]
+    fn a_moment_after_sign_in_the_desktop_goes_on_the_card() {
+        let (mut app, scripted, id) = app_with_session();
+        signed_in_and_due(&mut app, &scripted);
+        tick_previews(&mut app);
+        assert!(app.previews.contains_key(&id));
+        // Once only, until the tab is left.
+        tick_previews(&mut app);
+        assert_eq!(*scripted.snapshots.lock().unwrap(), 1);
+        assert!(app.tabs[0].snap_at.is_none());
+    }
+
+    #[test]
+    fn a_blank_desktop_is_tried_again_a_few_times_then_left() {
+        let (mut app, scripted, id) = app_with_session();
+        signed_in_and_due(&mut app, &scripted);
+        *scripted.picture.lock().unwrap() = None;
+        for _ in 0..=SNAPSHOT_TRIES {
+            app.tabs[0].snap_at = Some(Instant::now() - Duration::from_millis(1));
+            tick_previews(&mut app);
+        }
+        assert!(app.tabs[0].snap_at.is_none());
+        assert!(!app.previews.contains_key(&id));
+        tick_previews(&mut app);
+        assert_eq!(
+            *scripted.snapshots.lock().unwrap(),
+            1 + SNAPSHOT_TRIES as usize
+        );
+    }
+
+    #[test]
+    fn leaving_or_closing_the_tab_takes_the_desktop_as_last_seen() {
+        let (mut app, scripted, id) = app_with_session();
+        *scripted.picture.lock().unwrap() = Some(picture());
+        scripted.send(RdpEvent::LoginComplete);
+        tick_previews(&mut app);
+        app.apply(Action::ShowDashboard);
+        tick_previews(&mut app);
+        assert!(app.previews.contains_key(&id));
+
+        // Back and away again at once: the picture just taken is enough.
+        app.apply(Action::SelectTab(0));
+        tick_previews(&mut app);
+        app.apply(Action::ShowDashboard);
+        tick_previews(&mut app);
+        assert_eq!(*scripted.snapshots.lock().unwrap(), 1);
+
+        app.apply(Action::SelectTab(0));
+        tick_previews(&mut app);
+        app.tabs[0].snapped = Some(Instant::now() - SNAPSHOT_AGAIN);
+        app.previews.clear();
+        app.apply(Action::CloseTab(0));
+        tick_previews(&mut app);
+        assert!(app.previews.contains_key(&id));
+    }
+
+    #[test]
+    fn no_preview_when_turned_off_and_turning_off_forgets_them() {
+        let (mut app, scripted, id) = app_with_session();
+        signed_in_and_due(&mut app, &scripted);
+        tick_previews(&mut app);
+        assert!(app.previews.contains_key(&id));
+
+        app.apply(Action::ShowSettings);
+        let Some(Dialog::Settings(form)) = &mut app.dialog else {
+            panic!("no settings");
+        };
+        form.previews = false;
+        app.apply(Action::ConfirmDialog);
+        assert!(app.previews.is_empty());
+
+        app.apply(Action::CloseTab(0));
+        app.apply(Action::OpenHost(id));
+        signed_in_and_due(&mut app, &scripted);
+        tick_previews(&mut app);
+        assert!(app.previews.is_empty());
+    }
+
+    #[test]
+    fn a_host_from_the_search_box_gets_no_preview() {
+        let scripted = Scripted::default();
+        let mut app = app().with_launcher(Box::new(scripted.clone()));
+        app.session_area =
+            egui::Rect::from_min_max(egui::pos2(0.0, 30.0), egui::pos2(800.0, 630.0));
+        app.apply(Action::QuickConnect(Box::new(Host::new(
+            "x",
+            "x.lab.test",
+            Protocol::Rdp,
+        ))));
+        signed_in_and_due(&mut app, &scripted);
+        tick_previews(&mut app);
+        assert!(app.previews.is_empty());
+        assert_eq!(*scripted.snapshots.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn deleting_or_moving_the_host_elsewhere_forgets_its_preview() {
+        let (mut app, scripted, id) = app_with_session();
+        signed_in_and_due(&mut app, &scripted);
+        tick_previews(&mut app);
+        app.apply(Action::CloseTab(0));
+
+        // Renamed only: the same machine, the same picture.
+        app.apply(Action::EditHost(id));
+        let Some(Dialog::Host(form)) = &mut app.dialog else {
+            panic!("no host dialog");
+        };
+        form.name = "srv nuovo".into();
+        app.apply(Action::ConfirmDialog);
+        assert!(app.previews.contains_key(&id));
+
+        app.apply(Action::EditHost(id));
+        let Some(Dialog::Host(form)) = &mut app.dialog else {
+            panic!("no host dialog");
+        };
+        form.address = "altro.lab.test".into();
+        app.apply(Action::ConfirmDialog);
+        assert!(!app.previews.contains_key(&id));
+
+        let other = app
+            .catalog
+            .add_host(Host::new("b", "b.lab.test", Protocol::Rdp))
+            .unwrap();
+        app.keep_preview(other, picture());
+        tick_previews(&mut app);
+        app.apply(Action::AskDeleteHost(other));
+        app.apply(Action::ConfirmDialog);
+        assert!(app.previews.is_empty());
     }
 
     #[test]
