@@ -35,7 +35,7 @@ fn opened(recorder: &Recorder) -> Vec<String> {
         .iter()
         .map(|job| match job {
             Job::Rdp(job) | Job::EmbeddedRdp(job) => job.host.name.clone(),
-            Job::Ssh(job) => job.host.name.clone(),
+            Job::Ssh(job) | Job::EmbeddedSsh(job) => job.host.name.clone(),
         })
         .collect()
 }
@@ -143,21 +143,88 @@ fn a_folder_is_created_and_filters_the_cards() {
 }
 
 #[test]
-fn double_click_opens_the_connection_in_its_own_window() {
+fn double_click_on_ssh_opens_a_terminal_tab_that_takes_the_keys() {
+    let (mut harness, recorder) = harness_recording(sample());
+    for _ in 0..2 {
+        harness
+            .get_by_role_and_label(Role::Button, "web-01")
+            .click();
+        harness.step();
+    }
+    harness.run();
+    assert!(matches!(
+        recorder.jobs.lock().unwrap().as_slice(),
+        [Job::EmbeddedSsh(_)]
+    ));
+    assert_eq!(harness.state().active, Some(0));
+    assert!(harness.query_by_label(text::FULL_SCREEN).is_none());
+
+    // Text, Enter, and Ctrl+K (cut the line in the shell) all go to the program.
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::Text("ls".into()));
+    harness.key_press(Key::Enter);
+    harness.key_press_modifiers(Modifiers::CTRL, Key::K);
+    harness.run();
+    let terminal = harness.state().tabs[0].terminal.as_ref().unwrap();
+    assert_eq!(terminal.written(), b"ls\r\x0b");
+    assert_eq!(harness.state().active, Some(0));
+
+    harness.get_by_label(text::OPEN_EXTERNAL).click();
+    harness.run();
+    assert!(harness.state().tabs.is_empty());
+    assert!(matches!(
+        recorder.jobs.lock().unwrap().as_slice(),
+        [Job::EmbeddedSsh(_), Job::Ssh(_)]
+    ));
+}
+
+#[test]
+fn a_terminal_that_failed_keeps_its_output_and_offers_to_reconnect() {
     let (mut harness, recorder) = harness_recording(sample());
     harness
         .get_by_role_and_label(Role::Button, "web-01")
-        .click();
-    harness.step();
+        .click_secondary();
+    harness.run();
+    harness.get_by_label(text::CONNECT).click();
+    harness.run();
+    {
+        let terminal = harness.state().tabs[0].terminal.as_ref().unwrap();
+        terminal.feed(b"ssh: Could not resolve hostname web.example.test");
+        terminal.finish(Some(255));
+    }
+    harness.run();
+    harness.get_by_label(&text::terminal_ended("web-01", Some(255)));
+    harness.get_by_label(text::RECONNECT).click();
+    harness.run();
+    assert!(harness.state().tabs[0].ended.is_none());
+    assert_eq!(opened(&recorder), ["web-01", "web-01"]);
+
+    // A program that ends well closes its tab.
+    harness.state().tabs[0]
+        .terminal
+        .as_ref()
+        .unwrap()
+        .finish(Some(0));
+    harness.run();
+    assert!(harness.state().tabs.is_empty());
+}
+
+#[test]
+fn the_card_menu_opens_ssh_outside() {
+    let (mut harness, recorder) = harness_recording(sample());
     harness
         .get_by_role_and_label(Role::Button, "web-01")
-        .click();
+        .click_secondary();
     harness.run();
-
-    assert_eq!(opened(&recorder), ["web-01"]);
-    // The Dashboard stays in front: the session has a window of its own.
-    assert_eq!(harness.state().active, None);
-    harness.get_by_role_and_label(Role::Button, "srv-dc01");
+    harness.get_by_label(text::OPEN_EXTERNAL).click();
+    harness.run();
+    assert!(matches!(
+        recorder.jobs.lock().unwrap().as_slice(),
+        [Job::Ssh(_)]
+    ));
+    assert!(harness.state().tabs.is_empty());
 }
 
 #[test]

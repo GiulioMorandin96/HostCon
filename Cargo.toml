@@ -7,8 +7,13 @@ license = "LicenseRef-Proprietary"
 publish = false
 
 [dependencies]
-# glow (OpenGL) instead of the default wgpu renderer: far less memory at rest.
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+# glow (OpenGL) instead of the default wgpu renderer: far less memory at rest. `clipboard`:
+# copy and paste through the Windows clipboard, not only inside the app.
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
+# The terminal in a tab: ConPTY, escape sequences, screen grid, scrollback and selection.
+alacritty_terminal = "0.26"
+# Waits on the terminal's pipes without busy polling (already used by alacritty_terminal).
+polling = "3"
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 toml = "1.2.3"
@@ -25,6 +30,8 @@ windows = { version = "0.101", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Ole",
     "Win32_System_Variant",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_TextServices",
     "Win32_UI_WindowsAndMessaging",
 ] }
 # The `implement`/`interface` macros of the RDP event sink need it by name (same crate family).
@@ -32,7 +39,7 @@ windows-core = "0.101"
 
 [lints.rust]
 # Denied everywhere except the modules that declare it (`secrets`, `askpass`,
-# `session::rdp_embedded`).
+# `session::rdp_embedded`, `session::terminal`).
 unsafe_code = "deny"
 
 [profile.release]

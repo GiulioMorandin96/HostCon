@@ -1,7 +1,7 @@
 //! Application state and the actions that change it.
 //! Drawing lives in `ui`: it reads this state and returns `Action`s, applied here.
-//! RDP hosts open in tabs, inside the window; SSH hosts in Windows Terminal. «Apri in finestra
-//! esterna» opens RDP in `mstsc`.
+//! RDP and SSH hosts open in tabs, inside the window (the RDP control, or a terminal).
+//! «Apri in finestra esterna» opens them in `mstsc` or in Windows Terminal.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -13,9 +13,11 @@ use crate::secrets::{self, MemoryVault, Profile, Vault, WindowsVault};
 use crate::session::embedded::{
     DesktopSize, EmbeddedSession, PixelRect, RdpEvent, desktop_size, ended_by_user,
 };
+use crate::session::terminal::{GridSize, Terminal};
 use crate::session::{
     ExternalLauncher, Launcher, Login, Notice, Placement, RdpJob, Recorder, SessionError, SshJob,
 };
+use crate::terminal_view::TerminalView;
 use crate::view::Filter;
 use crate::{store, text, ui};
 
@@ -29,12 +31,15 @@ pub fn title_with_version() -> String {
     format!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"))
 }
 
-/// An open session tab: an RDP session inside the window.
+/// An open session tab: an RDP session inside the window, or a terminal.
 pub struct SessionTab {
     pub host: Id,
     pub title: String,
-    /// `None` once the session has ended with a problem.
+    /// The RDP session; `None` for a terminal, and once the session has ended with a problem.
     session: Option<Box<dyn EmbeddedSession>>,
+    /// The terminal of an SSH tab. It stays after the program ended, to show its last words.
+    pub terminal: Option<Terminal>,
+    pub view: TerminalView,
     /// Why the session ended; the tab then offers to reconnect.
     pub ended: Option<String>,
     /// Signed in: the remote desktop can follow the size of the tab.
@@ -50,15 +55,36 @@ pub struct SessionTab {
 impl SessionTab {
     fn new(host: &Host, session: Box<dyn EmbeddedSession>) -> Self {
         Self {
+            session: Some(session),
+            ..Self::empty(host)
+        }
+    }
+
+    fn with_terminal(host: &Host, terminal: Terminal) -> Self {
+        Self {
+            terminal: Some(terminal),
+            ..Self::empty(host)
+        }
+    }
+
+    fn empty(host: &Host) -> Self {
+        Self {
             host: host.id,
             title: host.name.clone(),
-            session: Some(session),
+            session: None,
+            terminal: None,
+            view: TerminalView::default(),
             ended: None,
             signed_in: false,
             desktop: None,
             pending: None,
             full_screen: false,
         }
+    }
+
+    /// A terminal tab (SSH), as opposed to an RDP one.
+    pub fn is_terminal(&self) -> bool {
+        self.terminal.is_some()
     }
 }
 
@@ -239,6 +265,11 @@ pub struct HostConApp {
     /// Where a session tab shows its session, in points; set by `ui` on every frame.
     pub session_area: egui::Rect,
     pixels_per_point: f32,
+    /// How many cells a terminal gets in the session area; set by `ui` on every frame.
+    pub terminal_grid: GridSize,
+    /// egui's own shortcuts (Ctrl+Q quits, Ctrl +/− zooms) are off while a terminal is in
+    /// front: those keys belong to the program.
+    shortcuts_off: bool,
 }
 
 impl HostConApp {
@@ -304,6 +335,8 @@ impl HostConApp {
             parent: None,
             session_area: egui::Rect::NOTHING,
             pixels_per_point: 1.0,
+            terminal_grid: GridSize::DEFAULT,
+            shortcuts_off: false,
         }
     }
 
@@ -444,7 +477,30 @@ impl HostConApp {
         };
         match host.protocol {
             Protocol::Rdp => self.open_rdp_tab(host),
-            Protocol::Ssh => self.open_ssh_external(host),
+            Protocol::Ssh => self.open_ssh_tab(host),
+        }
+    }
+
+    /// Shows the host's tab, or opens a new one with `ssh` in a terminal. When the terminal
+    /// cannot start, `ssh` opens in Windows Terminal and the notice says why.
+    fn open_ssh_tab(&mut self, host: Host) {
+        if let Some(index) = self.tabs.iter().position(|t| t.host == host.id) {
+            self.active = Some(index);
+            return;
+        }
+        let job = self.ssh_job(host.clone());
+        match self.launcher.open_terminal(job, self.terminal_grid) {
+            Ok(terminal) => {
+                self.tabs.push(SessionTab::with_terminal(&host, terminal));
+                self.active = Some(self.tabs.len() - 1);
+            }
+            Err(error @ SessionError::StartTerminal(_)) => {
+                let name = host.name.clone();
+                self.open_ssh_external(host);
+                self.error = Some(text::embedded_unavailable(&name, &error));
+            }
+            // Windows Terminal would fail the same way.
+            Err(error) => self.error = Some(text::session_failed(&host.name, &error)),
         }
     }
 
@@ -494,6 +550,20 @@ impl HostConApp {
         else {
             return;
         };
+        if self.tabs[index].is_terminal() {
+            let job = self.ssh_job(host.clone());
+            let started = self.launcher.open_terminal(job, self.terminal_grid);
+            let tab = &mut self.tabs[index];
+            match started {
+                Ok(terminal) => {
+                    tab.terminal = Some(terminal);
+                    tab.view = TerminalView::default();
+                    tab.ended = None;
+                }
+                Err(error) => tab.ended = Some(text::session_failed(&host.name, &error)),
+            }
+            return;
+        }
         let started = self.start_embedded(&host);
         let tab = &mut self.tabs[index];
         tab.signed_in = false;
@@ -523,6 +593,17 @@ impl HostConApp {
     fn collect_session_events(&mut self) {
         let mut finished = Vec::new();
         for (index, tab) in self.tabs.iter_mut().enumerate() {
+            // A program that ended well (`exit` on the host) closes its tab, as in Windows
+            // Terminal; otherwise the tab keeps its last output and says how it ended.
+            if tab.ended.is_none()
+                && let Some(exit) = tab.terminal.as_ref().and_then(Terminal::exit)
+            {
+                if exit.code == Some(0) {
+                    finished.push(index);
+                } else {
+                    tab.ended = Some(text::terminal_ended(&tab.title, exit.code));
+                }
+            }
             let Some(session) = &mut tab.session else {
                 continue;
             };
@@ -605,9 +686,15 @@ impl HostConApp {
         }
     }
 
-    /// Opens `ssh.exe` in a terminal as the host's own user, else its profile's user.
-    /// When `ssh` asks for the password, HostCon answers with the profile's (see `askpass`).
+    /// Opens `ssh.exe` in Windows Terminal.
     fn open_ssh_external(&mut self, host: Host) {
+        let job = self.ssh_job(host);
+        self.launcher.open_ssh(job);
+    }
+
+    /// `ssh` as the host's own user, else its profile's user. When `ssh` asks for the
+    /// password, HostCon answers with the profile's (see `askpass`).
+    fn ssh_job(&mut self, host: Host) -> SshJob {
         let mut profile = None;
         if let Some(name) = self.catalog.effective_credential(host.id) {
             profile = self
@@ -624,11 +711,11 @@ impl HostConApp {
             .user
             .clone()
             .or_else(|| profile.as_ref().map(|p| p.user.clone()));
-        self.launcher.open_ssh(SshJob {
+        SshJob {
             host,
             user,
             password_profile: profile.map(|p| p.name),
-        });
+        }
     }
 
     /// Hands the host to `mstsc` with the user and password of its profile, if it has one.
@@ -886,6 +973,35 @@ impl HostConApp {
             self.apply(action);
         }
         self.place_sessions(&ctx);
+        self.terminal_shortcuts(&ctx);
+    }
+
+    /// Whether the keyboard goes to a terminal: its tab is in front and no dialog is open.
+    pub fn terminal_has_keyboard(&self) -> bool {
+        self.dialog.is_none()
+            && self
+                .active
+                .and_then(|index| self.tabs.get(index))
+                .is_some_and(SessionTab::is_terminal)
+    }
+
+    /// Ctrl+Q and Ctrl +/− go to the terminal in front instead of quitting or zooming.
+    fn terminal_shortcuts(&mut self, ctx: &egui::Context) {
+        let off = self.terminal_has_keyboard();
+        if off == self.shortcuts_off {
+            return;
+        }
+        self.shortcuts_off = off;
+        let normal = egui::Options::default();
+        ctx.options_mut(|o| {
+            if off {
+                o.quit_shortcuts.clear();
+                o.zoom_with_keyboard = false;
+            } else {
+                o.quit_shortcuts = normal.quit_shortcuts;
+                o.zoom_with_keyboard = normal.zoom_with_keyboard;
+            }
+        });
     }
 }
 
@@ -969,6 +1085,14 @@ mod tests {
         ) -> Result<Box<dyn EmbeddedSession>, SessionError> {
             *self.opened.lock().unwrap() += 1;
             Ok(Box::new(self.clone()))
+        }
+        fn open_terminal(
+            &mut self,
+            _job: SshJob,
+            size: GridSize,
+        ) -> Result<Terminal, SessionError> {
+            *self.opened.lock().unwrap() += 1;
+            Ok(Terminal::detached(size))
         }
         fn notices(&mut self) -> Vec<Notice> {
             Vec::new()
@@ -1232,7 +1356,7 @@ mod tests {
 
     fn recorded_ssh(recorder: &Recorder) -> SshJob {
         match recorder.jobs.lock().unwrap().remove(0) {
-            Job::Ssh(job) => job,
+            Job::Ssh(job) | Job::EmbeddedSsh(job) => job,
             other => panic!("not SSH: {other:?}"),
         }
     }
@@ -1400,7 +1524,13 @@ mod tests {
         assert_eq!(job.user.as_deref(), Some("root"));
         // Only the profile name travels; ssh asks HostCon for the password.
         assert_eq!(job.password_profile.as_deref(), Some("Root lab"));
-        assert!(app.tabs.is_empty());
+        assert!(app.tabs[0].is_terminal());
+        // Opening it again shows the same tab.
+        app.apply(Action::ShowDashboard);
+        app.apply(Action::OpenHost(id));
+        assert_eq!((app.tabs.len(), app.active), (1, Some(0)));
+        assert!(recorder.jobs.lock().unwrap().is_empty());
+        app.apply(Action::CloseTab(0));
 
         app.apply(Action::EditHost(id));
         let Some(Dialog::Host(form)) = &mut app.dialog else {

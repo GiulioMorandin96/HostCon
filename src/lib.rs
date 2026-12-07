@@ -7,6 +7,7 @@ pub mod model;
 pub mod secrets;
 pub mod session;
 pub mod store;
+pub mod terminal_view;
 pub mod text;
 pub mod ui;
 pub mod view;

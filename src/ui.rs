@@ -13,6 +13,7 @@ use crate::app::{
 };
 use crate::model::{Catalog, Host, Id, Protocol};
 use crate::secrets::Profile;
+use crate::terminal_view::{self, Keyboard};
 use crate::text;
 use crate::view::{self, Filter};
 
@@ -22,7 +23,11 @@ const SIDE_WIDTH: f32 = 190.0;
 pub fn draw(app: &mut HostConApp, root: &mut egui::Ui) -> Vec<Action> {
     let mut actions = Vec::new();
 
-    if root.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K)) && app.dialog.is_none() {
+    // In a terminal Ctrl+K belongs to the program (it cuts the line in the shell).
+    if !app.terminal_has_keyboard()
+        && root.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K))
+        && app.dialog.is_none()
+    {
         actions.push(Action::ShowDashboard);
         app.focus_search = true;
     }
@@ -44,7 +49,33 @@ pub fn draw(app: &mut HostConApp, root: &mut egui::Ui) -> Vec<Action> {
 
     // What is left is the session area: the session window of the tab in front goes there.
     app.session_area = root.available_rect_before_wrap();
+    app.terminal_grid = terminal_view::grid_size(root, app.session_area);
+    let keyboard = app.terminal_has_keyboard();
     match app.active.filter(|index| *index < app.tabs.len()) {
+        Some(index) if app.tabs[index].is_terminal() => {
+            let tab = &mut app.tabs[index];
+            if let Some(reason) = &tab.ended {
+                egui::Panel::bottom("ended").show(root, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(reason);
+                        ended_buttons(ui, index, &mut actions);
+                    });
+                });
+            }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(terminal_view::BACKGROUND))
+                .show(root, |ui| {
+                    if let Some(terminal) = &tab.terminal {
+                        // After the end only the screen is left: it can still be copied.
+                        let keyboard = match (keyboard, tab.ended.is_none()) {
+                            (false, _) => Keyboard::None,
+                            (true, true) => Keyboard::Program,
+                            (true, false) => Keyboard::CopyOnly,
+                        };
+                        terminal_view::show(ui, terminal, &mut tab.view, keyboard);
+                    }
+                });
+        }
         Some(index) => {
             let tab = &app.tabs[index];
             egui::CentralPanel::default().show(root, |ui| {
@@ -85,7 +116,11 @@ fn tab_strip(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
             if ui.small_button(text::OPEN_EXTERNAL).clicked() {
                 actions.push(Action::MoveOutside(index));
             }
-            if app.tabs[index].ended.is_none() && ui.small_button(text::FULL_SCREEN).clicked() {
+            let tab = &app.tabs[index];
+            if tab.ended.is_none()
+                && !tab.is_terminal()
+                && ui.small_button(text::FULL_SCREEN).clicked()
+            {
                 actions.push(Action::FullScreen(index));
             }
         });
@@ -106,17 +141,22 @@ fn session_view(ui: &mut egui::Ui, index: usize, ended: Option<&str>, actions: &
             // Centre the three buttons in the row.
             let width = 330.0_f32.min(ui.available_width());
             ui.add_space((ui.available_width() - width) / 2.0);
-            if ui.button(text::RECONNECT).clicked() {
-                actions.push(Action::Reconnect(index));
-            }
-            if ui.button(text::OPEN_EXTERNAL).clicked() {
-                actions.push(Action::MoveOutside(index));
-            }
-            if ui.button(text::CLOSE).clicked() {
-                actions.push(Action::CloseTab(index));
-            }
+            ended_buttons(ui, index, actions);
         });
     });
+}
+
+/// What can be done with a tab whose session has ended.
+fn ended_buttons(ui: &mut egui::Ui, index: usize, actions: &mut Vec<Action>) {
+    if ui.button(text::RECONNECT).clicked() {
+        actions.push(Action::Reconnect(index));
+    }
+    if ui.button(text::OPEN_EXTERNAL).clicked() {
+        actions.push(Action::MoveOutside(index));
+    }
+    if ui.button(text::CLOSE).clicked() {
+        actions.push(Action::CloseTab(index));
+    }
 }
 
 fn dashboard(app: &mut HostConApp, root: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -301,9 +341,7 @@ fn host_menu(ui: &mut egui::Ui, catalog: &Catalog, host: &Host, actions: &mut Ve
         }
     };
     pick(ui, text::CONNECT, Action::OpenHost(host.id));
-    if host.protocol == Protocol::Rdp {
-        pick(ui, text::OPEN_EXTERNAL, Action::OpenExternal(host.id));
-    }
+    pick(ui, text::OPEN_EXTERNAL, Action::OpenExternal(host.id));
     pick(ui, text::EDIT, Action::EditHost(host.id));
     pick(ui, text::DUPLICATE, Action::DuplicateHost(host.id));
     let favorite = if host.favorite {
