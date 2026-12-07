@@ -1,29 +1,62 @@
 //! Application state and the actions that change it.
 //! Drawing lives in `ui`: it reads this state and returns `Action`s, applied here.
-//! Hosts open in external windows (`mstsc`, Windows Terminal); tabs wait for the embedded
-//! sessions.
+//! RDP hosts open in tabs, inside the window; SSH hosts in Windows Terminal. «Apri in finestra
+//! esterna» opens RDP in `mstsc`.
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 
 use crate::model::{Catalog, Host, Id, Protocol, RdpOptions, SshOptions};
 use crate::secrets::{self, MemoryVault, Profile, Vault, WindowsVault};
-use crate::session::{ExternalLauncher, Launcher, Login, Notice, RdpJob, Recorder, SshJob};
+use crate::session::embedded::{
+    DesktopSize, EmbeddedSession, PixelRect, RdpEvent, desktop_size, ended_by_user,
+};
+use crate::session::{
+    ExternalLauncher, Launcher, Login, Notice, Placement, RdpJob, Recorder, SessionError, SshJob,
+};
 use crate::view::Filter;
 use crate::{store, text, ui};
 
 pub const APP_NAME: &str = "HostCon";
+
+/// How long the tab must keep its size before the remote desktop follows it.
+const RESIZE_DELAY: Duration = Duration::from_millis(400);
 
 /// Window title shown to the user, e.g. "HostCon 0.1.0".
 pub fn title_with_version() -> String {
     format!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"))
 }
 
-/// An open session tab (a placeholder until real sessions exist).
+/// An open session tab: an RDP session inside the window.
 pub struct SessionTab {
     pub host: Id,
     pub title: String,
+    /// `None` once the session has ended with a problem.
+    session: Option<Box<dyn EmbeddedSession>>,
+    /// Why the session ended; the tab then offers to reconnect.
+    pub ended: Option<String>,
+    /// Signed in: the remote desktop can follow the size of the tab.
+    signed_in: bool,
+    /// The remote desktop size last asked for.
+    desktop: Option<DesktopSize>,
+    /// A new size waiting for the tab to stop changing.
+    pending: Option<(DesktopSize, Instant)>,
+}
+
+impl SessionTab {
+    fn new(host: &Host, session: Box<dyn EmbeddedSession>) -> Self {
+        Self {
+            host: host.id,
+            title: host.name.clone(),
+            session: Some(session),
+            ended: None,
+            signed_in: false,
+            desktop: None,
+            pending: None,
+        }
+    }
 }
 
 /// The fields of the "new / edit connection" dialog, as typed.
@@ -154,6 +187,12 @@ pub enum Action {
     CloseTab(usize),
     SelectFilter(Filter),
     OpenHost(Id),
+    /// RDP in `mstsc` instead of a tab.
+    OpenExternal(Id),
+    /// Closes the tab and opens its host in `mstsc`.
+    MoveOutside(usize),
+    Reconnect(usize),
+    FullScreen(usize),
     NewHost,
     EditHost(Id),
     DuplicateHost(Id),
@@ -192,6 +231,11 @@ pub struct HostConApp {
     launcher: Box<dyn Launcher>,
     /// Whether the launcher already knows how to wake the interface.
     waker_set: bool,
+    /// Handle of the main window, which hosts the RDP sessions.
+    parent: Option<isize>,
+    /// Where a session tab shows its session, in points; set by `ui` on every frame.
+    pub session_area: egui::Rect,
+    pixels_per_point: f32,
 }
 
 impl HostConApp {
@@ -254,7 +298,16 @@ impl HostConApp {
             profiles: Vec::new(),
             launcher: Box::new(Recorder::default()),
             waker_set: false,
+            parent: None,
+            session_area: egui::Rect::NOTHING,
+            pixels_per_point: 1.0,
         }
+    }
+
+    /// The main window, given by its handle: RDP sessions open inside it.
+    pub fn with_parent_window(mut self, parent: Option<isize>) -> Self {
+        self.parent = parent;
+        self
     }
 
     pub fn apply(&mut self, action: Action) {
@@ -268,6 +321,27 @@ impl HostConApp {
                 self.search.clear();
             }
             Action::OpenHost(id) => self.open_host(id),
+            Action::OpenExternal(id) => {
+                if let Some(host) = self.catalog.host(id).cloned() {
+                    match host.protocol {
+                        Protocol::Rdp => self.open_rdp_external(host),
+                        Protocol::Ssh => self.open_ssh_external(host),
+                    }
+                }
+            }
+            Action::MoveOutside(index) => {
+                if let Some(tab) = self.tabs.get(index) {
+                    let host = tab.host;
+                    self.close_tab(index);
+                    self.apply(Action::OpenExternal(host));
+                }
+            }
+            Action::Reconnect(index) => self.reconnect(index),
+            Action::FullScreen(index) => {
+                if let Some(session) = self.tabs.get_mut(index).and_then(|t| t.session.as_mut()) {
+                    session.full_screen();
+                }
+            }
             Action::NewHost => {
                 let folder = match self.filter {
                     Filter::Folder(id) => Some(id),
@@ -366,8 +440,157 @@ impl HostConApp {
             return;
         };
         match host.protocol {
-            Protocol::Rdp => self.open_rdp_external(host),
+            Protocol::Rdp => self.open_rdp_tab(host),
             Protocol::Ssh => self.open_ssh_external(host),
+        }
+    }
+
+    /// Shows the host's tab, or opens a new one with the session inside. When the window
+    /// cannot host it, the session opens in `mstsc` and the notice says why.
+    fn open_rdp_tab(&mut self, host: Host) {
+        if let Some(index) = self.tabs.iter().position(|t| t.host == host.id) {
+            self.active = Some(index);
+            return;
+        }
+        match self.start_embedded(&host) {
+            Ok(session) => {
+                self.tabs.push(SessionTab::new(&host, session));
+                self.active = Some(self.tabs.len() - 1);
+            }
+            Err(error) => {
+                let name = host.name.clone();
+                self.open_rdp_external(host);
+                self.error = Some(text::embedded_unavailable(&name, &error));
+            }
+        }
+    }
+
+    fn start_embedded(&mut self, host: &Host) -> Result<Box<dyn EmbeddedSession>, SessionError> {
+        let login = self.rdp_login(host);
+        let placement = Placement {
+            parent: self.parent,
+            area: self.session_pixels(),
+            pixels_per_point: self.pixels_per_point,
+        };
+        self.launcher.embed_rdp(
+            RdpJob {
+                host: host.clone(),
+                login,
+            },
+            placement,
+        )
+    }
+
+    /// A new session in the tab of an ended one.
+    fn reconnect(&mut self, index: usize) {
+        let Some(host) = self
+            .tabs
+            .get(index)
+            .and_then(|tab| self.catalog.host(tab.host))
+            .cloned()
+        else {
+            return;
+        };
+        let started = self.start_embedded(&host);
+        let tab = &mut self.tabs[index];
+        tab.signed_in = false;
+        tab.desktop = None;
+        tab.pending = None;
+        match started {
+            Ok(session) => {
+                tab.session = Some(session);
+                tab.ended = None;
+            }
+            Err(error) => tab.ended = Some(text::session_failed(&host.name, &error)),
+        }
+    }
+
+    fn session_pixels(&self) -> PixelRect {
+        let area = self.session_area;
+        PixelRect::from_points(
+            (area.min.x, area.min.y),
+            (area.max.x, area.max.y),
+            self.pixels_per_point,
+        )
+    }
+
+    /// Takes what the sessions reported: sign-in, and the end of the session. A session the
+    /// user ended closes its tab; one ended by a problem leaves the tab with the reason.
+    fn collect_session_events(&mut self) {
+        let mut finished = Vec::new();
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            let Some(session) = &mut tab.session else {
+                continue;
+            };
+            for event in session.take_events() {
+                match event {
+                    RdpEvent::LoginComplete => {
+                        tab.signed_in = true;
+                        tab.desktop = None;
+                    }
+                    RdpEvent::Disconnected { reason, extended } => {
+                        tab.signed_in = false;
+                        if ended_by_user(reason, extended) {
+                            finished.push(index);
+                        } else {
+                            let why = session.disconnect_text(reason);
+                            tab.ended = Some(text::session_ended(&tab.title, &why));
+                        }
+                    }
+                    RdpEvent::FatalError { code } => {
+                        tab.ended =
+                            Some(text::session_ended(&tab.title, &text::control_error(code)));
+                    }
+                    RdpEvent::Connecting | RdpEvent::Connected | RdpEvent::Other => {}
+                }
+            }
+            if tab.ended.is_some() {
+                tab.session = None;
+            }
+        }
+        for index in finished.into_iter().rev() {
+            self.close_tab(index);
+        }
+    }
+
+    /// Shows the session of the tab in front, over the tab's area, and hides the others. A
+    /// dialog hides it too: the session window would cover it. Once the tab keeps its size
+    /// for a moment, the remote desktop takes that size.
+    fn place_sessions(&mut self, ctx: &egui::Context) {
+        let area = self.session_pixels();
+        let shown = if self.dialog.is_none() {
+            self.active
+        } else {
+            None
+        };
+        let wanted = desktop_size(area, self.pixels_per_point);
+        let now = Instant::now();
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            let Some(session) = &mut tab.session else {
+                continue;
+            };
+            let visible = shown == Some(index);
+            session.place(visible.then_some(area));
+            if !visible || !tab.signed_in || tab.desktop == Some(wanted) {
+                continue;
+            }
+            match tab.pending {
+                Some((size, since)) if size == wanted => {
+                    let waited = now.saturating_duration_since(since);
+                    if waited >= RESIZE_DELAY {
+                        // A server that refuses keeps the size it has; the control scales it.
+                        session.resize_desktop(wanted);
+                        tab.desktop = Some(wanted);
+                        tab.pending = None;
+                    } else {
+                        ctx.request_repaint_after(RESIZE_DELAY - waited);
+                    }
+                }
+                _ => {
+                    tab.pending = Some((wanted, now));
+                    ctx.request_repaint_after(RESIZE_DELAY);
+                }
+            }
         }
     }
 
@@ -397,44 +620,34 @@ impl HostConApp {
         });
     }
 
-    /// Shows a session tab for the host, reusing its tab if open. Nothing opens tabs until
-    /// sessions are embedded (#8, #10); the tab strip and its tests stay ready for them.
-    #[allow(dead_code)]
-    fn open_tab(&mut self, id: Id) {
-        if let Some(index) = self.tabs.iter().position(|t| t.host == id) {
-            self.active = Some(index);
-        } else if let Some(host) = self.catalog.host(id) {
-            self.tabs.push(SessionTab {
-                host: id,
-                title: host.name.clone(),
-            });
-            self.active = Some(self.tabs.len() - 1);
-        }
-    }
-
     /// Hands the host to `mstsc` with the user and password of its profile, if it has one.
     fn open_rdp_external(&mut self, host: Host) {
-        let mut login = None;
-        if let Some(name) = self.catalog.effective_credential(host.id) {
-            let profile = self
-                .profiles
-                .iter()
-                .find(|p| p.name.to_lowercase() == name.to_lowercase());
-            match profile.map(|p| (p, self.vault.password(&p.name))) {
-                Some((profile, Ok(password))) => {
-                    login = Some(Login {
-                        user: profile.user.clone(),
-                        password,
-                    });
-                }
-                // mstsc still opens and asks for the credentials itself.
-                Some((_, Err(error))) => {
-                    self.error = Some(text::profiles_failed(&text::secrets_error(&error)));
-                }
-                None => self.error = Some(text::profile_not_here(name)),
+        let login = self.rdp_login(&host);
+        self.launcher.open_rdp(RdpJob { host, login });
+    }
+
+    /// User and password of the host's profile. Without them Desktop remoto asks for the
+    /// credentials itself; a profile that cannot be read is reported.
+    fn rdp_login(&mut self, host: &Host) -> Option<Login> {
+        let name = self.catalog.effective_credential(host.id)?;
+        let profile = self
+            .profiles
+            .iter()
+            .find(|p| p.name.to_lowercase() == name.to_lowercase());
+        match profile.map(|p| (p, self.vault.password(&p.name))) {
+            Some((profile, Ok(password))) => Some(Login {
+                user: profile.user.clone(),
+                password,
+            }),
+            Some((_, Err(error))) => {
+                self.error = Some(text::profiles_failed(&text::secrets_error(&error)));
+                None
+            }
+            None => {
+                self.error = Some(text::profile_not_here(name));
+                None
             }
         }
-        self.launcher.open_rdp(RdpJob { host, login });
     }
 
     /// Picks up what the session threads had to say.
@@ -645,18 +858,23 @@ impl eframe::App for HostConApp {
 }
 
 impl HostConApp {
-    /// One frame: news from the sessions, then drawing, then the user's actions.
+    /// One frame: news from the sessions, then drawing, then the user's actions, then the
+    /// session windows put where the drawing left room for them.
     pub fn frame(&mut self, root: &mut egui::Ui) {
+        let ctx = root.ctx().clone();
         if !self.waker_set {
-            let ctx = root.ctx().clone();
+            let waker = ctx.clone();
             self.launcher
-                .set_waker(Box::new(move || ctx.request_repaint()));
+                .set_waker(Box::new(move || waker.request_repaint()));
             self.waker_set = true;
         }
+        self.pixels_per_point = ctx.pixels_per_point();
         self.collect_notices();
+        self.collect_session_events();
         for action in ui::draw(self, root) {
             self.apply(action);
         }
+        self.place_sessions(&ctx);
     }
 }
 
@@ -664,6 +882,7 @@ impl HostConApp {
 mod tests {
     use super::*;
     use crate::session::Job;
+    use std::sync::{Arc, Mutex};
 
     fn app() -> HostConApp {
         HostConApp::with_catalog(Catalog::default(), None)
@@ -684,6 +903,194 @@ mod tests {
         }
         assert!(app.dialog.is_none(), "dialog still open");
         app.catalog.hosts().last().unwrap().id
+    }
+
+    /// Makes the host an RDP one and opens it: it gets a tab.
+    fn open_in_tab(app: &mut HostConApp, id: Id) {
+        let mut host = app.catalog.host(id).unwrap().clone();
+        host.protocol = Protocol::Rdp;
+        app.catalog.update_host(host).unwrap();
+        app.apply(Action::OpenHost(id));
+    }
+
+    /// A session driven by the test: it reports the events pushed into `events` and
+    /// remembers where it was placed and which sizes it was asked for.
+    #[derive(Clone, Default)]
+    struct Scripted {
+        events: Arc<Mutex<Vec<RdpEvent>>>,
+        placed: Arc<Mutex<Vec<Option<PixelRect>>>>,
+        resized: Arc<Mutex<Vec<DesktopSize>>>,
+        opened: Arc<Mutex<usize>>,
+    }
+
+    impl EmbeddedSession for Scripted {
+        fn take_events(&mut self) -> Vec<RdpEvent> {
+            std::mem::take(&mut *self.events.lock().unwrap())
+        }
+        fn place(&mut self, bounds: Option<PixelRect>) {
+            self.placed.lock().unwrap().push(bounds);
+        }
+        fn resize_desktop(&mut self, size: DesktopSize) -> bool {
+            self.resized.lock().unwrap().push(size);
+            true
+        }
+        fn full_screen(&mut self) {}
+        fn disconnect_text(&self, reason: i32) -> String {
+            format!("motivo {reason}")
+        }
+    }
+
+    impl Launcher for Scripted {
+        fn open_rdp(&mut self, _job: RdpJob) {}
+        fn open_ssh(&mut self, _job: SshJob) {}
+        fn embed_rdp(
+            &mut self,
+            _job: RdpJob,
+            _placement: Placement,
+        ) -> Result<Box<dyn EmbeddedSession>, SessionError> {
+            *self.opened.lock().unwrap() += 1;
+            Ok(Box::new(self.clone()))
+        }
+        fn notices(&mut self) -> Vec<Notice> {
+            Vec::new()
+        }
+    }
+
+    impl Scripted {
+        fn send(&self, event: RdpEvent) {
+            self.events.lock().unwrap().push(event);
+        }
+        fn last_place(&self) -> Option<PixelRect> {
+            *self.placed.lock().unwrap().last().unwrap()
+        }
+    }
+
+    /// An app whose sessions are `Scripted`, with one RDP host open in a tab.
+    fn app_with_session() -> (HostConApp, Scripted, Id) {
+        let scripted = Scripted::default();
+        let mut app = app().with_launcher(Box::new(scripted.clone()));
+        let id = app
+            .catalog
+            .add_host(Host::new("srv", "srv.lab.test", Protocol::Rdp))
+            .unwrap();
+        app.session_area =
+            egui::Rect::from_min_max(egui::pos2(0.0, 30.0), egui::pos2(800.0, 630.0));
+        app.apply(Action::OpenHost(id));
+        (app, scripted, id)
+    }
+
+    /// What `frame` does around the drawing.
+    fn tick(app: &mut HostConApp) {
+        app.collect_session_events();
+        app.place_sessions(&egui::Context::default());
+    }
+
+    #[test]
+    fn the_session_covers_the_tab_and_hides_for_the_dashboard_and_dialogs() {
+        let (mut app, scripted, _) = app_with_session();
+        tick(&mut app);
+        let area = PixelRect {
+            x: 0,
+            y: 30,
+            width: 800,
+            height: 600,
+        };
+        assert_eq!(scripted.last_place(), Some(area));
+
+        app.apply(Action::NewFolder(None));
+        tick(&mut app);
+        assert_eq!(scripted.last_place(), None);
+        app.apply(Action::CancelDialog);
+        app.apply(Action::ShowDashboard);
+        tick(&mut app);
+        assert_eq!(scripted.last_place(), None);
+        app.apply(Action::SelectTab(0));
+        tick(&mut app);
+        assert_eq!(scripted.last_place(), Some(area));
+    }
+
+    #[test]
+    fn after_sign_in_the_remote_desktop_follows_the_tab_once_it_settles() {
+        let (mut app, scripted, _) = app_with_session();
+        tick(&mut app);
+        // Not signed in yet: nothing to resize.
+        assert!(app.tabs[0].pending.is_none());
+
+        scripted.send(RdpEvent::LoginComplete);
+        tick(&mut app);
+        tick(&mut app);
+        assert!(scripted.resized.lock().unwrap().is_empty());
+
+        // The size has been the same for long enough.
+        let (size, _) = app.tabs[0].pending.unwrap();
+        app.tabs[0].pending = Some((size, Instant::now() - RESIZE_DELAY));
+        tick(&mut app);
+        assert_eq!(
+            *scripted.resized.lock().unwrap(),
+            [DesktopSize {
+                width: 800,
+                height: 600,
+                scale: 100
+            }]
+        );
+        tick(&mut app);
+        assert_eq!(scripted.resized.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_session_ended_by_a_problem_keeps_its_tab_and_reconnects() {
+        let (mut app, scripted, _) = app_with_session();
+        scripted.send(RdpEvent::Disconnected {
+            reason: 264,
+            extended: 0,
+        });
+        tick(&mut app);
+        assert_eq!(app.tabs.len(), 1);
+        assert!(app.tabs[0].ended.as_deref().unwrap().contains("motivo 264"));
+        assert!(app.tabs[0].session.is_none());
+
+        app.apply(Action::Reconnect(0));
+        assert!(app.tabs[0].ended.is_none() && app.tabs[0].session.is_some());
+        assert_eq!(*scripted.opened.lock().unwrap(), 2);
+    }
+
+    #[test]
+    fn a_session_the_user_ends_closes_its_tab() {
+        let (mut app, scripted, id) = app_with_session();
+        scripted.send(RdpEvent::Disconnected {
+            reason: 3,
+            extended: 12,
+        });
+        tick(&mut app);
+        assert!(app.tabs.is_empty() && app.active.is_none());
+
+        // Opening it again makes a new tab with a new session.
+        app.apply(Action::OpenHost(id));
+        assert_eq!((app.tabs.len(), *scripted.opened.lock().unwrap()), (1, 2));
+    }
+
+    #[test]
+    fn an_rdp_host_opens_in_a_tab_with_its_profile_and_moves_outside_on_request() {
+        let recorder = Recorder::default();
+        let mut app = app().with_launcher(Box::new(recorder.clone()));
+        app.apply(Action::NewProfile);
+        save_profile(&mut app, "Admin", r"LAB\admin", "pw-1");
+        app.apply(Action::CancelDialog);
+        let mut host = Host::new("srv", "srv.lab.test", Protocol::Rdp);
+        host.credential = Some("Admin".into());
+        let id = app.catalog.add_host(host).unwrap();
+
+        app.apply(Action::OpenHost(id));
+        assert_eq!((app.tabs.len(), app.active), (1, Some(0)));
+        let job = match recorder.jobs.lock().unwrap().remove(0) {
+            Job::EmbeddedRdp(job) => job,
+            other => panic!("not in a tab: {other:?}"),
+        };
+        assert_eq!(job.login.unwrap().password, "pw-1");
+
+        app.apply(Action::MoveOutside(0));
+        assert!(app.tabs.is_empty());
+        assert_eq!(recorded_rdp(&recorder).host.name, "srv");
     }
 
     #[test]
@@ -727,7 +1134,7 @@ mod tests {
     fn editing_renames_the_open_tab() {
         let mut app = app();
         let id = add_host(&mut app, "srv", "h");
-        app.open_tab(id);
+        open_in_tab(&mut app, id);
         app.apply(Action::EditHost(id));
         let Some(Dialog::Host(form)) = &mut app.dialog else {
             panic!("no dialog");
@@ -744,9 +1151,9 @@ mod tests {
         let mut app = app();
         let a = add_host(&mut app, "a", "h");
         let b = add_host(&mut app, "b", "h");
-        app.open_tab(a);
-        app.open_tab(b);
-        app.open_tab(a);
+        open_in_tab(&mut app, a);
+        open_in_tab(&mut app, b);
+        open_in_tab(&mut app, a);
         assert_eq!((app.tabs.len(), app.active), (2, Some(0)));
 
         app.apply(Action::SelectTab(1));
@@ -770,7 +1177,7 @@ mod tests {
         let original = app.catalog.host(id).unwrap();
         assert_eq!((original.favorite, original.folder), (true, Some(folder)));
 
-        app.open_tab(id);
+        open_in_tab(&mut app, id);
         app.apply(Action::AskDeleteHost(id));
         app.apply(Action::ConfirmDialog);
         assert!(app.catalog.host(id).is_none());
@@ -893,7 +1300,7 @@ mod tests {
         host.folder = Some(folder);
         let id = app.catalog.add_host(host).unwrap();
 
-        app.apply(Action::OpenHost(id));
+        app.apply(Action::OpenExternal(id));
         // No tab: the session is in its own window.
         assert!(app.tabs.is_empty() && app.active.is_none());
         let job = recorded_rdp(&recorder);
@@ -913,7 +1320,7 @@ mod tests {
         host.credential = Some("Altro PC".into());
         let id = app.catalog.add_host(host).unwrap();
 
-        app.apply(Action::OpenHost(id));
+        app.apply(Action::OpenExternal(id));
         assert!(recorded_rdp(&recorder).login.is_none());
         assert!(app.error.as_deref().unwrap().contains("Altro PC"));
         app.apply(Action::DismissNotice);
@@ -1040,7 +1447,7 @@ mod tests {
 
         app.apply(Action::SelectFilter(Filter::Folder(folder)));
         let host = add_host(&mut app, "srv", "h");
-        app.open_tab(host);
+        open_in_tab(&mut app, host);
         app.apply(Action::AskDeleteFolder(folder));
         app.apply(Action::CancelDialog);
         assert_eq!(app.catalog.folders().len(), 1);

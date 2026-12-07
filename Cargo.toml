@@ -12,11 +12,26 @@ eframe = { version = "0.38", default-features = false, features = ["glow", "defa
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 toml = "1.2.3"
-# Windows credential store (CredRead/CredWrite): bindings only, no runtime weight.
-windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_UI_WindowsAndMessaging"] }
+# Handle of the main window, to put the RDP control inside it (already used by eframe).
+raw-window-handle = "0.6"
+# Windows API bindings only, no runtime weight: credential store, message boxes, and COM/OLE
+# for the RDP ActiveX control.
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Security_Credentials",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# The `implement`/`interface` macros of the RDP event sink need it by name (same crate family).
+windows-core = "0.101"
 
 [lints.rust]
-# Denied everywhere except the modules that declare it (`secrets`, later `session::rdp_embedded`).
+# Denied everywhere except the modules that declare it (`secrets`, `askpass`,
+# `session::rdp_embedded`).
 unsafe_code = "deny"
 
 [profile.release]

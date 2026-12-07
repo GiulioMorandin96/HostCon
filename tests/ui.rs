@@ -34,7 +34,7 @@ fn opened(recorder: &Recorder) -> Vec<String> {
         .unwrap()
         .iter()
         .map(|job| match job {
-            Job::Rdp(job) => job.host.name.clone(),
+            Job::Rdp(job) | Job::EmbeddedRdp(job) => job.host.name.clone(),
             Job::Ssh(job) => job.host.name.clone(),
         })
         .collect()
@@ -158,6 +158,49 @@ fn double_click_opens_the_connection_in_its_own_window() {
     // The Dashboard stays in front: the session has a window of its own.
     assert_eq!(harness.state().active, None);
     harness.get_by_role_and_label(Role::Button, "srv-dc01");
+}
+
+#[test]
+fn double_click_on_rdp_opens_a_tab_that_can_move_outside() {
+    let (mut harness, recorder) = harness_recording(sample());
+    for _ in 0..2 {
+        harness
+            .get_by_role_and_label(Role::Button, "srv-dc01")
+            .click();
+        harness.step();
+    }
+    harness.run();
+    assert!(matches!(
+        recorder.jobs.lock().unwrap().as_slice(),
+        [Job::EmbeddedRdp(_)]
+    ));
+    assert_eq!(harness.state().active, Some(0));
+    harness.get_by_label(text::CONNECTING);
+    harness.get_by_label(text::FULL_SCREEN);
+
+    harness.get_by_label(text::OPEN_EXTERNAL).click();
+    harness.run();
+    assert!(harness.state().tabs.is_empty());
+    assert!(matches!(
+        recorder.jobs.lock().unwrap().as_slice(),
+        [Job::EmbeddedRdp(_), Job::Rdp(_)]
+    ));
+}
+
+#[test]
+fn the_card_menu_opens_rdp_outside() {
+    let (mut harness, recorder) = harness_recording(sample());
+    harness
+        .get_by_role_and_label(Role::Button, "srv-dc01")
+        .click_secondary();
+    harness.run();
+    harness.get_by_label(text::OPEN_EXTERNAL).click();
+    harness.run();
+    assert!(matches!(
+        recorder.jobs.lock().unwrap().as_slice(),
+        [Job::Rdp(_)]
+    ));
+    assert!(harness.state().tabs.is_empty());
 }
 
 #[test]

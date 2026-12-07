@@ -4,6 +4,8 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+- Connessione RDP nella scheda: doppio clic (o «Connetti») su un host RDP apre la sessione dentro HostCon, in una scheda; più sessioni in più schede. La sessione segue la dimensione della finestra, «Schermo intero» la stacca su tutto lo schermo, e se cade la scheda dice perché e offre «Riconnetti». «Apri in finestra esterna» (menu della connessione o barra della scheda) usa ancora Desktop remoto di Windows (#8).
+
 - Nuova connessione senza profilo di credenziali: subito dopo «Salva» una piccola finestra chiede utente e password, li salva come profilo della connessione nell'archivio di Windows; «Non ora» la salta (#6).
 - Connessione SSH: doppio clic (o «Connetti») su un host SSH apre `ssh` in una nuova scheda di Windows Terminal (o in una console, se manca). In «Avanzate»: utente SSH e chiave privata; senza utente vale quello del profilo, e la password del profilo arriva a SSH senza doverla digitare. Se il client SSH di Windows non c'è, la barra in basso dice come aggiungerlo (#6).
 - Connessione RDP: doppio clic (o «Connetti») su un host RDP apre Desktop remoto di Windows in una finestra a parte, già con utente e password del profilo. In «Avanzate»: finestra o schermo intero, tutti gli schermi, appunti, gateway, e «Usa sempre il profilo» per togliere la password che Windows avesse già salvato per quell'host. Nessuna password su file: il file `.rdp` temporaneo non la contiene e si cancella alla chiusura (#5).

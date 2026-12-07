@@ -1,8 +1,10 @@
-//! Opening sessions in external windows: RDP in `mstsc`, SSH in Windows Terminal (or a console
-//! when it is missing). These stay as the fallback when sessions open in tabs.
+//! Opening sessions: RDP inside the main window (`rdp_embedded`) or in `mstsc`, SSH in Windows
+//! Terminal (or a console when it is missing). The external windows stay as the fallback.
 //! The work runs on a thread: the interface never waits for disk, the credential store or
 //! the programs started. What the user must know comes back as `Notice`s.
 
+pub mod embedded;
+pub mod rdp_embedded;
 pub mod rdp_file;
 pub mod ssh_command;
 
@@ -16,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use crate::askpass;
 use crate::model::Host;
 use crate::secrets::{self, RdpLogin, SecretsError};
+use embedded::{EmbeddedSession, Idle, PixelRect};
 use ssh_command::BadValue;
 
 /// User and password for one connection. The password is never printed.
@@ -55,6 +58,8 @@ pub struct SshJob {
 #[derive(Debug)]
 pub enum Job {
     Rdp(RdpJob),
+    /// RDP inside the main window.
+    EmbeddedRdp(RdpJob),
     Ssh(SshJob),
 }
 
@@ -72,6 +77,19 @@ pub enum SessionError {
     BadValue(#[from] BadValue),
     #[error("cannot start the terminal: {0}")]
     StartTerminal(std::io::Error),
+    #[error("the main window has no handle for the session")]
+    NoWindow,
+    #[error("cannot start the RDP control: {0}")]
+    Embed(String),
+}
+
+/// Where and how big an embedded session starts.
+#[derive(Debug, Clone, Copy)]
+pub struct Placement {
+    /// Handle of the main window; `None` when there is none (tests).
+    pub parent: Option<isize>,
+    pub area: PixelRect,
+    pub pixels_per_point: f32,
 }
 
 /// Something to tell the user about a connection, named by its host.
@@ -91,6 +109,12 @@ pub enum Notice {
 pub trait Launcher {
     fn open_rdp(&mut self, job: RdpJob);
     fn open_ssh(&mut self, job: SshJob);
+    /// Starts an RDP session inside the main window. It must run on the interface thread.
+    fn embed_rdp(
+        &mut self,
+        job: RdpJob,
+        placement: Placement,
+    ) -> Result<Box<dyn EmbeddedSession>, SessionError>;
     /// Notices collected since the last call.
     fn notices(&mut self) -> Vec<Notice>;
     /// Called by the launcher's threads when a notice arrives, to wake the interface.
@@ -118,6 +142,15 @@ impl Launcher for Recorder {
 
     fn open_ssh(&mut self, job: SshJob) {
         self.record(Job::Ssh(job));
+    }
+
+    fn embed_rdp(
+        &mut self,
+        job: RdpJob,
+        _placement: Placement,
+    ) -> Result<Box<dyn EmbeddedSession>, SessionError> {
+        self.record(Job::EmbeddedRdp(job));
+        Ok(Box::new(Idle))
     }
 
     fn notices(&mut self) -> Vec<Notice> {
@@ -188,6 +221,23 @@ impl Launcher for ExternalLauncher {
                 }
             }
         });
+    }
+
+    fn embed_rdp(
+        &mut self,
+        job: RdpJob,
+        placement: Placement,
+    ) -> Result<Box<dyn EmbeddedSession>, SessionError> {
+        let parent = placement.parent.ok_or(SessionError::NoWindow)?;
+        rdp_embedded::RdpControl::open(
+            parent,
+            &job,
+            placement.area,
+            placement.pixels_per_point,
+            self.waker.clone(),
+        )
+        .map(|control| Box::new(control) as Box<dyn EmbeddedSession>)
+        .map_err(|error| SessionError::Embed(error.message()))
     }
 
     fn notices(&mut self) -> Vec<Notice> {

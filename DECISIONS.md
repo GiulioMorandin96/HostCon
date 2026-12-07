@@ -26,6 +26,15 @@ Formato: contesto, decisione, conseguenze. Una decisione non si cancella: si sup
 - `mstsc.exe` si avvia da `%SystemRoot%\System32`, non dal `PATH`. Il lavoro (credenziale, file, attesa) gira su un thread per connessione.
 - **Confermato da Giulio (2026-12-07)** con una sessione vera: nessuna richiesta di password, `mstsc` resta aperto per tutta la sessione e alla chiusura la voce `TERMSRV` sparisce. **[DA VERIFICARE]** che con una porta diversa da 3389 cerchi comunque `TERMSRV/<indirizzo>` senza porta.
 
+**Applicazione del punto (2) (issue #8).**
+- Doppio clic su un host RDP: scheda con il controllo `MsTscAx` in una finestra figlia della finestra principale (`session/rdp_embedded.rs`, unico modulo COM). Il resto dell'app vede solo il tratto `EmbeddedSession` (`session/embedded.rs`, puro e provato con test), così i test usano una sessione finta.
+- La password del profilo va direttamente al controllo (`ClearTextPassword`): niente `TERMSRV`, niente file. Senza profilo il controllo chiede le credenziali da sé. Certificato: `AuthenticationLevel = 2`, come nel file `.rdp` (avvisa, decide l'utente). Riconnessione automatica del controllo attiva.
+- La finestra figlia si mostra solo per la scheda davanti e si nasconde con la Dashboard e con le finestre di dialogo (le coprirebbe). Gli eventi del controllo svegliano egui (`request_repaint`): a riposo nessun ridisegno.
+- Dopo l'accesso il desktop remoto segue la dimensione della scheda (`UpdateSessionDisplaySettings`, con la scala dello schermo) quando la scheda resta ferma per 400 ms; nel frattempo `SmartSizing` scala l'immagine. Un server che rifiuta tiene la sua dimensione, scalata.
+- Fine sessione: se l'ha chiusa l'utente (dal controllo, o disconnessione/disconnetti dal menu Start remoto) la scheda si chiude; altrimenti resta con il motivo (`GetErrorDescription`) e «Riconnetti», «Apri in finestra esterna», «Chiudi». **[DA VERIFICARE]** i codici che dà una vera disconnessione dal menu Start.
+- Se la finestra non può ospitare il controllo, la sessione si apre in `mstsc` e la barra in basso lo dice. «Apri in finestra esterna» resta nel menu della connessione e nella barra della scheda (chiude la scheda e apre `mstsc`). **[DA VERIFICARE]** gateway nel controllo (`TransportSettings2`).
+- Dipendenze aggiunte: `raw-window-handle` (già nell'albero tramite eframe) per l'handle della finestra, `windows-core` (stessa famiglia di `windows`) per le macro dell'oggetto che riceve gli eventi, e alcune feature di `windows` (COM, OLE, VARIANT, LibraryLoader). Solo collegamenti alle API di sistema.
+
 ## ADR-0003 — SSH: `ssh.exe` di sistema in ConPTY, terminale disegnato da noi (2026-12-07)
 
 **Contesto.** Servono chiavi, agente, `~/.ssh/config` e salti senza reimplementarli.

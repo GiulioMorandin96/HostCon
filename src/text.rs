@@ -63,8 +63,27 @@ pub const EMPTY_CATALOG: &str =
 pub const EMPTY_SEARCH: &str = "Nessuna connessione corrisponde alla ricerca.";
 pub const EMPTY_GROUP: &str = "Nessuna connessione qui.";
 pub const INVALID_PORT: &str = "La porta deve essere un numero tra 1 e 65535.";
-pub const SESSION_PLACEHOLDER: &str =
-    "La connessione vera arriva con le prossime tappe.\nPer ora questa scheda è un segnaposto.";
+pub const CONNECTING: &str = "Connessione in corso…";
+pub const OPEN_EXTERNAL: &str = "Apri in finestra esterna";
+pub const FULL_SCREEN: &str = "Schermo intero";
+pub const RECONNECT: &str = "Riconnetti";
+
+/// Why a session in a tab ended, under its name.
+pub fn session_ended(host: &str, reason: &str) -> String {
+    format!("{host}: la sessione si è chiusa.\n{reason}")
+}
+
+pub fn control_error(code: i32) -> String {
+    format!("Errore interno del controllo Desktop remoto (codice {code}).")
+}
+
+/// The tab could not host the session, so it opened in `mstsc`.
+pub fn embedded_unavailable(host: &str, error: &SessionError) -> String {
+    format!(
+        "{} Aperta in finestra esterna.",
+        session_failed(host, error)
+    )
+}
 
 pub fn protocol(protocol: Protocol) -> &'static str {
     match protocol {
@@ -187,6 +206,10 @@ pub fn session_failed(host: &str, error: &SessionError) -> String {
         }
         SessionError::StartTerminal(error) => {
             format!("impossibile aprire il terminale ({error}).")
+        }
+        SessionError::NoWindow => "la finestra di HostCon non può ospitare la sessione.".to_owned(),
+        SessionError::Embed(error) => {
+            format!("il controllo Desktop remoto non si è avviato ({error}).")
         }
     };
     format!("{host}: {reason}")
