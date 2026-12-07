@@ -2,7 +2,7 @@
 name = "hostcon"
 version = "0.1.1"
 edition = "2024"
-description = "Minimal remote connection manager for Windows (RDP, SSH)"
+description = "Minimal remote connection manager for Windows and macOS (RDP, SSH)"
 license = "LicenseRef-Proprietary"
 publish = false
 
@@ -27,6 +27,19 @@ thiserror = "2.0.21"
 toml = "1.2.3"
 # Handle of the main window, to put the RDP control inside it (already used by eframe).
 raw-window-handle = "0.6"
+# Import from mRemoteNG: reads confCons.xml (read-only XML tree, no dependencies)…
+roxmltree = "0.21.2"
+# …and its passwords: AES-GCM with a key from PBKDF2-SHA1 (since mRemoteNG 1.76), AES-CBC
+# with an MD5 key (older files). Pure Rust, only to read: HostCon never encrypts with these.
+aes-gcm = "0.11.1"
+cbc = "0.2.1"
+aes = "0.9.4"
+pbkdf2 = "0.13.0"
+sha1 = "0.11.0"
+md-5 = "0.11.0"
+base64 = "0.23.1"
+
+[target.'cfg(windows)'.dependencies]
 # Windows API bindings only, no runtime weight: credential store, message boxes, and COM/OLE
 # for the RDP ActiveX control.
 windows = { version = "0.101", features = [
@@ -47,17 +60,6 @@ windows = { version = "0.101", features = [
 ] }
 # The `implement`/`interface` macros of the RDP event sink need it by name (same crate family).
 windows-core = "0.101"
-# Import from mRemoteNG: reads confCons.xml (read-only XML tree, no dependencies)…
-roxmltree = "0.21.2"
-# …and its passwords: AES-GCM with a key from PBKDF2-SHA1 (since mRemoteNG 1.76), AES-CBC
-# with an MD5 key (older files). Pure Rust, only to read: HostCon never encrypts with these.
-aes-gcm = "0.11.1"
-cbc = "0.2.1"
-aes = "0.9.4"
-pbkdf2 = "0.13.0"
-sha1 = "0.11.0"
-md-5 = "0.11.0"
-base64 = "0.23.1"
 
 [lints.rust]
 # Denied everywhere except the modules that declare it (`secrets`, `askpass`,

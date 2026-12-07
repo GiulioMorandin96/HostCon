@@ -10,12 +10,15 @@
 
 use std::io::Write;
 
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
 };
+#[cfg(windows)]
 use windows::core::HSTRING;
 
-use crate::secrets::{Vault, WindowsVault};
+use crate::secrets::{SystemVault, Vault};
+#[cfg(windows)]
 use crate::text;
 
 /// Names the credential profile whose password `ssh` may ask for. Holds no secret.
@@ -54,7 +57,7 @@ pub fn request() -> Option<(String, String)> {
 /// Answers `ssh` and returns the process exit code: 0 answered, 1 nothing to answer.
 pub fn run(profile: &str, prompt: &str) -> i32 {
     let answer = match classify(prompt) {
-        Prompt::Password => WindowsVault.password(profile).ok(),
+        Prompt::Password => SystemVault.password(profile).ok(),
         Prompt::YesNo => Some(if confirm(prompt) { "yes" } else { "no" }.to_owned()),
         Prompt::Other => None,
     };
@@ -68,6 +71,7 @@ pub fn run(profile: &str, prompt: &str) -> i32 {
     }
 }
 
+#[cfg(windows)]
 fn confirm(question: &str) -> bool {
     let text = HSTRING::from(question);
     let title = HSTRING::from(text::SSH_QUESTION_TITLE);
@@ -82,6 +86,12 @@ fn confirm(question: &str) -> bool {
         )
     };
     answer == IDYES
+}
+
+/// No dialog on macOS yet (Issue #58): the question is refused, never answered yes alone.
+#[cfg(not(windows))]
+fn confirm(_question: &str) -> bool {
+    false
 }
 
 #[cfg(test)]

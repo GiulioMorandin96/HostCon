@@ -6,6 +6,7 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 - Icone per le cartelle: in «Nuova cartella» e «Modifica» c'è la riga «Icona», con «Nessuna» (di serie) e dodici simboli da scegliere: logo Windows, pinguino Linux, chiave (SSH), server, rete, web, cloud, database, sicurezza, ufficio/cliente, casa, stella. L'icona compare davanti al nome nella colonna di sinistra e nella scelta della cartella di una connessione, così le cartelle si riconoscono a colpo d'occhio. Sotto le icone si sceglie «Bianco e nero» (di serie, del colore del testo) oppure «A colori»: le emoji a colori di Windows, lette dal sistema solo la prima volta che servono, e il logo Windows in blu (#51).
 - Colore di accento: in «Impostazioni», accanto a «Tema», si sceglie il colore della scheda in primo piano, della selezione e dei collegamenti tra blu (di serie), verde, viola, arancio, rosso, rosa e grigio. Vale subito, col tema chiaro come con quello scuro (#53).
+- Primo passo verso la versione per Mac (Apple Silicon): HostCon si compila e si prova anche su macOS. Su Windows non cambia niente. Per ora su Mac si aprono solo le pagine web; credenziali, SSH, RDP, VNC e il pacchetto `.dmg` arrivano con le prossime versioni (#56).
 
 ## 0.1.1 — 2026-12-07
 

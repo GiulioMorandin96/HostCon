@@ -76,6 +76,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn the_configured_viewer_wins_then_the_first_known_one_found() {
         let dirs = [
             PathBuf::from(r"C:\Program Files"),

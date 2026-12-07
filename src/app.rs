@@ -16,7 +16,7 @@ use crate::settings::{Accent, Settings, Theme};
 
 use crate::model::{Catalog, FolderIcon, Host, Id, Protocol, RdpOptions, SshOptions, WebOptions};
 use crate::preview::Thumbnail;
-use crate::secrets::{self, MemoryVault, Profile, Vault, WindowsVault};
+use crate::secrets::{self, MemoryVault, Profile, SystemVault, Vault};
 use crate::session::embedded::{
     DesktopSize, EmbeddedSession, PixelRect, RdpEvent, desktop_size, ended_by_user,
 };
@@ -395,6 +395,9 @@ pub struct HostConApp {
     previews_reading: Option<Receiver<Vec<(Id, Thumbnail)>>>,
     /// Whether the previews on disk were read (or asked for) since they were turned on.
     previews_read: bool,
+    /// Whether RDP opens in a tab: on this system only where the control exists (Windows);
+    /// the tests keep it on to drive the tabs with a recorder on any system.
+    rdp_in_tab: bool,
 }
 
 /// What the bar at the bottom of the window says.
@@ -497,8 +500,9 @@ impl HostConApp {
 
     /// The real credential store and real `mstsc`.
     fn on_this_pc(self) -> Self {
-        self.with_vault(Box::new(WindowsVault))
+        self.with_vault(Box::new(SystemVault))
             .with_launcher(Box::new(ExternalLauncher::default()))
+            .with_rdp_in_tab(crate::session::RDP_IN_TAB)
     }
 
     /// Opens sessions with the given launcher instead of only recording them.
@@ -565,6 +569,7 @@ impl HostConApp {
             previews_folder: None,
             previews_reading: None,
             previews_read: false,
+            rdp_in_tab: true,
         }
     }
 
@@ -572,6 +577,12 @@ impl HostConApp {
     pub fn with_previews_folder(mut self, folder: Option<PathBuf>) -> Self {
         self.previews_folder = folder;
         self.previews_read = false;
+        self
+    }
+
+    /// RDP in a tab (`true`) or always in the external client.
+    pub fn with_rdp_in_tab(mut self, in_tab: bool) -> Self {
+        self.rdp_in_tab = in_tab;
         self
     }
 
@@ -759,7 +770,8 @@ impl HostConApp {
             return;
         };
         match host.protocol {
-            Protocol::Rdp => self.open_rdp_tab(host),
+            Protocol::Rdp if self.rdp_in_tab => self.open_rdp_tab(host),
+            Protocol::Rdp => self.open_rdp_external(host),
             Protocol::Ssh | Protocol::Telnet => self.open_ssh_tab(host),
             Protocol::Web => self.open_web(host),
             Protocol::Vnc => self.open_vnc(host),

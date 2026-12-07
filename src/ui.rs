@@ -643,6 +643,9 @@ fn folder_glyph(icon: FolderIcon) -> char {
 /// The blue of the Windows logo, for the logo among colour icons (it is not an emoji).
 const WINDOWS_BLUE: Color32 = Color32::from_rgb(0x00, 0x78, 0xd4);
 
+/// Colour folder icons: only where the system has a colour emoji font egui can draw.
+pub const COLOR_ICONS: bool = cfg!(windows);
+
 /// A folder icon followed by `name` (empty for the icon alone), in a button's font. In black
 /// and white the icon takes the colour of the text; in colour the emoji keep their own colours
 /// (`emoji` loads them) and the Windows logo turns blue. `glyph_size` defaults to the text size.
@@ -656,6 +659,8 @@ fn icon_text(
     let Some(icon) = icon else {
         return name.into();
     };
+    // macOS has no COLR emoji font to read: the icons stay black and white (ADR-0009).
+    let color = color && COLOR_ICONS;
     let body = egui::TextStyle::Button.resolve(ui.style());
     let family = if color && icon != FolderIcon::Windows {
         crate::emoji::family()
@@ -1205,12 +1210,14 @@ fn folder_form(ui: &mut egui::Ui, profiles: &[Profile], form: &mut FolderForm) {
             });
             ui.end_row();
 
-            ui.label("");
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut form.icon_color, false, text::ICON_MONO);
-                ui.selectable_value(&mut form.icon_color, true, text::ICON_COLOR);
-            });
-            ui.end_row();
+            if COLOR_ICONS {
+                ui.label("");
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut form.icon_color, false, text::ICON_MONO);
+                    ui.selectable_value(&mut form.icon_color, true, text::ICON_COLOR);
+                });
+                ui.end_row();
+            }
         });
     form_error(ui, form.error.as_deref());
 }

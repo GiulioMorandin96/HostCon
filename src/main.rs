@@ -17,7 +17,7 @@ fn main() -> eframe::Result {
     }
     // The uninstaller, when the user chooses to remove their data too.
     if std::env::args().nth(1).as_deref() == Some(FORGET_PROFILES) {
-        let removed = secrets::delete_all(&mut secrets::WindowsVault);
+        let removed = secrets::delete_all(&mut secrets::SystemVault);
         std::process::exit(if removed.is_ok() { 0 } else { 1 });
     }
     let options = eframe::NativeOptions {
