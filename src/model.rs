@@ -331,7 +331,7 @@ impl Catalog {
     }
 
     /// `root` and every folder below it.
-    fn subtree(&self, root: Id) -> HashSet<Id> {
+    pub fn subtree(&self, root: Id) -> HashSet<Id> {
         let mut found = HashSet::from([root]);
         loop {
             let before = found.len();

@@ -4,3 +4,6 @@
 pub mod app;
 pub mod model;
 pub mod store;
+pub mod text;
+pub mod ui;
+pub mod view;

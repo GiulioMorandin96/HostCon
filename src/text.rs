@@ -1,0 +1,100 @@
+//! Every text shown to the user, in Italian, in one place.
+//! No logic besides small formatting helpers.
+
+use crate::model::{ModelError, Protocol};
+
+pub const DASHBOARD: &str = "Dashboard";
+pub const SEARCH_HINT: &str = "Cerca… (Ctrl+K)";
+pub const NEW_HOST: &str = "+ Nuova connessione";
+pub const NEW_FOLDER: &str = "+ Cartella";
+pub const ALL: &str = "Tutte";
+pub const FAVORITES: &str = "Preferiti";
+pub const FOLDERS: &str = "Cartelle";
+
+pub const CONNECT: &str = "Connetti";
+pub const EDIT: &str = "Modifica";
+pub const DUPLICATE: &str = "Duplica";
+pub const MOVE_TO: &str = "Sposta in";
+pub const DELETE: &str = "Elimina";
+pub const RENAME: &str = "Rinomina";
+pub const NEW_SUBFOLDER: &str = "Nuova sottocartella";
+pub const ADD_FAVORITE: &str = "Aggiungi ai preferiti";
+pub const REMOVE_FAVORITE: &str = "Togli dai preferiti";
+pub const NO_FOLDER: &str = "(nessuna cartella)";
+
+pub const SAVE: &str = "Salva";
+pub const CANCEL: &str = "Annulla";
+pub const CLOSE: &str = "Chiudi";
+
+pub const HOST_NEW_TITLE: &str = "Nuova connessione";
+pub const HOST_EDIT_TITLE: &str = "Modifica connessione";
+pub const FOLDER_NEW_TITLE: &str = "Nuova cartella";
+pub const FOLDER_RENAME_TITLE: &str = "Rinomina cartella";
+pub const FIELD_NAME: &str = "Nome";
+pub const FIELD_ADDRESS: &str = "Indirizzo";
+pub const FIELD_PROTOCOL: &str = "Protocollo";
+pub const FIELD_FOLDER: &str = "Cartella";
+pub const ADVANCED: &str = "Avanzate";
+pub const FIELD_PORT: &str = "Porta";
+pub const FIELD_CREDENTIAL: &str = "Profilo credenziali";
+pub const FIELD_NOTES: &str = "Note";
+pub const FIELD_FAVORITE: &str = "Tra i preferiti";
+pub const ADDRESS_HINT: &str = "nome o indirizzo IP";
+
+pub const EMPTY_CATALOG: &str =
+    "Nessuna connessione salvata.\nAggiungine una con «+ Nuova connessione».";
+pub const EMPTY_SEARCH: &str = "Nessuna connessione corrisponde alla ricerca.";
+pub const EMPTY_GROUP: &str = "Nessuna connessione qui.";
+pub const INVALID_PORT: &str = "La porta deve essere un numero tra 1 e 65535.";
+pub const SESSION_PLACEHOLDER: &str =
+    "La connessione vera arriva con le prossime tappe.\nPer ora questa scheda è un segnaposto.";
+
+pub fn protocol(protocol: Protocol) -> &'static str {
+    match protocol {
+        Protocol::Rdp => "RDP",
+        Protocol::Ssh => "SSH",
+    }
+}
+
+pub fn default_port_hint(protocol: Protocol) -> String {
+    format!("{} (di serie)", protocol.default_port())
+}
+
+pub fn copy_of(name: &str) -> String {
+    format!("{name} (copia)")
+}
+
+pub fn confirm_delete_host(name: &str) -> String {
+    format!("Eliminare la connessione «{name}»?")
+}
+
+pub fn confirm_delete_folder(name: &str, folders: usize, hosts: usize) -> String {
+    let inside = match (folders, hosts) {
+        (0, 0) => "È vuota.".to_owned(),
+        (f, h) => format!("Contiene {f} sottocartelle e {h} connessioni: verranno eliminate."),
+    };
+    format!("Eliminare la cartella «{name}»?\n{inside}")
+}
+
+pub fn load_failed(reason: &str) -> String {
+    format!(
+        "Impossibile leggere le connessioni salvate: {reason}\nIl file non è stato toccato; finché non si risolve, le modifiche non vengono salvate."
+    )
+}
+
+pub fn save_failed(reason: &str) -> String {
+    format!("Impossibile salvare le connessioni: {reason}")
+}
+
+pub fn model_error(error: &ModelError) -> String {
+    match error {
+        ModelError::EmptyName => "Il nome è obbligatorio.".to_owned(),
+        ModelError::EmptyAddress => "L'indirizzo è obbligatorio.".to_owned(),
+        ModelError::FolderCycle => {
+            "Una cartella non può stare dentro sé stessa o una sua sottocartella.".to_owned()
+        }
+        ModelError::UnknownFolder(_) => "La cartella non esiste più.".to_owned(),
+        ModelError::UnknownHost(_) => "La connessione non esiste più.".to_owned(),
+        ModelError::DuplicateId(_) => "L'elenco delle connessioni è incoerente.".to_owned(),
+    }
+}

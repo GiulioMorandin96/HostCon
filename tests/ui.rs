@@ -1,0 +1,189 @@
+//! Drives the real interface without a window: clicks, typing and shortcuts go through egui
+//! exactly as from a user, and the checks look at the resulting application state.
+
+use eframe::egui::{self, Key, Modifiers, Role};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use hostcon::app::HostConApp;
+use hostcon::model::{Catalog, Host, Protocol};
+use hostcon::view::Filter;
+use hostcon::{text, ui};
+
+fn harness(catalog: Catalog) -> Harness<'static, HostConApp> {
+    let app = HostConApp::with_catalog(catalog, None);
+    let mut harness = Harness::builder()
+        .with_step_dt(0.05)
+        .with_size(egui::vec2(1000.0, 640.0))
+        .build_ui_state(
+            |root, app: &mut HostConApp| {
+                for action in ui::draw(app, root) {
+                    app.apply(action);
+                }
+            },
+            app,
+        );
+    harness.run();
+    harness
+}
+
+fn sample() -> Catalog {
+    let mut catalog = Catalog::default();
+    let clients = catalog.add_folder("Clienti", None).unwrap();
+    let mut dc = Host::new("srv-dc01", "10.0.0.5", Protocol::Rdp);
+    dc.folder = Some(clients);
+    catalog.add_host(dc).unwrap();
+    catalog
+        .add_host(Host::new("web-01", "web.example.test", Protocol::Ssh))
+        .unwrap();
+    catalog
+}
+
+#[test]
+fn an_empty_dashboard_explains_how_to_start() {
+    let harness = harness(Catalog::default());
+    harness.get_by_label_contains("Nessuna connessione salvata");
+    harness.get_by_label(text::NEW_HOST);
+}
+
+#[test]
+fn a_connection_is_created_from_the_dialog() {
+    let mut harness = harness(Catalog::default());
+    harness.get_by_label(text::NEW_HOST).click();
+    harness.run();
+
+    for (field, typed) in [
+        (text::FIELD_NAME, "srv-nuovo"),
+        (text::FIELD_ADDRESS, "192.0.2.10"),
+    ] {
+        harness
+            .get_by_role_and_label(Role::TextInput, field)
+            .click();
+        harness.run();
+        harness
+            .get_by_role_and_label(Role::TextInput, field)
+            .type_text(typed);
+        harness.run();
+    }
+    harness.get_by_label(text::SAVE).click();
+    harness.run();
+
+    let app = harness.state();
+    assert!(app.dialog.is_none());
+    let host = &app.catalog.hosts()[0];
+    assert_eq!(
+        (host.name.as_str(), host.address.as_str()),
+        ("srv-nuovo", "192.0.2.10")
+    );
+    assert_eq!(host.protocol, Protocol::Rdp);
+    // The new connection is on the Dashboard.
+    harness.get_by_role_and_label(Role::Button, "srv-nuovo");
+}
+
+#[test]
+fn an_incomplete_dialog_stays_open_and_says_why() {
+    let mut harness = harness(Catalog::default());
+    harness.get_by_label(text::NEW_HOST).click();
+    harness.run();
+    harness.get_by_label(text::SAVE).click();
+    harness.run();
+
+    assert!(harness.state().dialog.is_some());
+    harness.get_by_label("Il nome è obbligatorio.");
+
+    harness.get_by_label(text::CANCEL).click();
+    harness.run();
+    assert!(harness.state().dialog.is_none());
+    assert!(harness.state().catalog.hosts().is_empty());
+}
+
+#[test]
+fn a_folder_is_created_and_filters_the_cards() {
+    let mut harness = harness(sample());
+    harness.get_by_label(text::NEW_FOLDER).click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::TextInput, text::FIELD_NAME)
+        .type_text("Laboratorio");
+    harness.run();
+    harness.get_by_label(text::SAVE).click();
+    harness.run();
+    assert_eq!(harness.state().catalog.folders().len(), 2);
+
+    harness
+        .get_by_role_and_label(Role::Button, "Clienti")
+        .click();
+    harness.run();
+    assert!(matches!(harness.state().filter, Filter::Folder(_)));
+    harness.get_by_role_and_label(Role::Button, "srv-dc01");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "web-01")
+            .is_none()
+    );
+}
+
+#[test]
+fn double_click_opens_a_tab_and_the_dashboard_tab_goes_back() {
+    let mut harness = harness(sample());
+    harness
+        .get_by_role_and_label(Role::Button, "web-01")
+        .click();
+    harness.step();
+    harness
+        .get_by_role_and_label(Role::Button, "web-01")
+        .click();
+    harness.run();
+
+    let app = harness.state();
+    assert_eq!((app.tabs.len(), app.active), (1, Some(0)));
+    harness.get_by_label_contains("segnaposto");
+
+    harness.get_by_label(text::DASHBOARD).click();
+    harness.run();
+    assert_eq!(harness.state().active, None);
+    assert_eq!(harness.state().tabs.len(), 1);
+}
+
+#[test]
+fn right_click_menu_edits_and_deletes() {
+    let mut harness = harness(sample());
+    harness
+        .get_by_role_and_label(Role::Button, "web-01")
+        .click_secondary();
+    harness.run();
+    harness.get_by_label(text::DELETE).click();
+    harness.run();
+    harness.get_by_label_contains("Eliminare la connessione «web-01»?");
+    harness.get_by_label(text::DELETE).click();
+    harness.run();
+
+    let names: Vec<_> = harness
+        .state()
+        .catalog
+        .hosts()
+        .iter()
+        .map(|h| h.name.clone())
+        .collect();
+    assert_eq!(names, ["srv-dc01"]);
+}
+
+#[test]
+fn ctrl_k_searches_and_enter_opens_the_first_result() {
+    let mut harness = harness(sample());
+    harness.key_press_modifiers(Modifiers::CTRL, Key::K);
+    harness.run();
+    harness.get_by_role(Role::TextInput).type_text("web");
+    harness.run();
+    assert_eq!(harness.state().search, "web");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "srv-dc01")
+            .is_none()
+    );
+
+    harness.key_press(Key::Enter);
+    harness.run();
+    let app = harness.state();
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.tabs[0].title, "web-01");
+}
