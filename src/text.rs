@@ -153,6 +153,7 @@ pub const RDP_CLIPBOARD: &str = "Appunti condivisi";
 pub const RDP_REPLACE_SAVED: &str = "Usa sempre il profilo";
 pub const RDP_REPLACE_SAVED_HINT: &str = "Se Windows ha già una password salvata per questo host (per esempio con «Ricorda credenziali»), HostCon la toglie da Gestione credenziali e usa quella del profilo. La password tolta non si recupera.";
 pub const FIELD_GATEWAY: &str = "Gateway";
+pub const SSH_QUESTION_TITLE: &str = "HostCon — SSH";
 pub const FIELD_SSH_USER: &str = "Utente SSH";
 pub const SSH_USER_HINT: &str = "dal profilo, o da OpenSSH";
 pub const FIELD_SSH_KEY: &str = "Chiave privata";
@@ -189,4 +190,15 @@ pub fn session_failed(host: &str, error: &SessionError) -> String {
         }
     };
     format!("{host}: {reason}")
+}
+
+pub fn profile_not_here_ssh(name: &str) -> String {
+    format!("Il profilo «{name}» non è in questo PC: la password la chiede SSH nel terminale.")
+}
+
+pub const NOT_NOW: &str = "Non ora";
+pub const QUICK_PROFILE_INTRO: &str = "Salvate nell'archivio credenziali di Windows come profilo di questa connessione. Si possono cambiare da «Credenziali».";
+
+pub fn quick_profile_title(host: &str) -> String {
+    format!("Credenziali per «{host}»")
 }

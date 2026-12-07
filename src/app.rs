@@ -125,6 +125,15 @@ pub struct ProfileForm {
     pub error: Option<String>,
 }
 
+/// User and password for a connection just created without any profile: saved as a new
+/// profile named after the host and given to it.
+pub struct QuickProfileForm {
+    pub host: Id,
+    pub user: String,
+    pub password: String,
+    pub error: Option<String>,
+}
+
 pub enum Dialog {
     Host(HostForm),
     Folder(FolderForm),
@@ -134,6 +143,7 @@ pub enum Dialog {
     Profiles,
     Profile(ProfileForm),
     DeleteProfile(String),
+    QuickProfile(QuickProfileForm),
 }
 
 /// Something the user asked for while a frame was drawn.
@@ -362,16 +372,29 @@ impl HostConApp {
     }
 
     /// Opens `ssh.exe` in a terminal as the host's own user, else its profile's user.
-    /// The profile password is not used: OpenSSH asks for it, or uses keys and the agent.
+    /// When `ssh` asks for the password, HostCon answers with the profile's (see `askpass`).
     fn open_ssh_external(&mut self, host: Host) {
-        let user = host.ssh.user.clone().or_else(|| {
-            let name = self.catalog.effective_credential(host.id)?;
-            self.profiles
+        let mut profile = None;
+        if let Some(name) = self.catalog.effective_credential(host.id) {
+            profile = self
+                .profiles
                 .iter()
                 .find(|p| p.name.to_lowercase() == name.to_lowercase())
-                .map(|p| p.user.clone())
+                .cloned();
+            if profile.is_none() {
+                self.error = Some(text::profile_not_here_ssh(name));
+            }
+        }
+        let user = host
+            .ssh
+            .user
+            .clone()
+            .or_else(|| profile.as_ref().map(|p| p.user.clone()));
+        self.launcher.open_ssh(SshJob {
+            host,
+            user,
+            password_profile: profile.map(|p| p.name),
         });
-        self.launcher.open_ssh(SshJob { host, user });
     }
 
     /// Shows a session tab for the host, reusing its tab if open. Nothing opens tabs until
@@ -467,6 +490,16 @@ impl HostConApp {
                             tab.title = title.clone();
                         }
                         self.persist();
+                        // A new connection with no profile, not even from its folder: offer
+                        // to save user and password for it right away.
+                        if form.id.is_none() && self.catalog.effective_credential(id).is_none() {
+                            self.dialog = Some(Dialog::QuickProfile(QuickProfileForm {
+                                host: id,
+                                user: String::new(),
+                                password: String::new(),
+                                error: None,
+                            }));
+                        }
                     }
                     Err(reason) => {
                         form.error = Some(reason);
@@ -512,6 +545,13 @@ impl HostConApp {
                 }
             }
             Dialog::Profiles => {}
+            Dialog::QuickProfile(mut form) => match self.save_quick_profile(&form) {
+                Ok(()) => {}
+                Err(reason) => {
+                    form.error = Some(reason);
+                    self.dialog = Some(Dialog::QuickProfile(form));
+                }
+            },
             Dialog::Profile(mut form) => {
                 let profile = Profile {
                     name: form.name.trim().to_owned(),
@@ -553,6 +593,38 @@ impl HostConApp {
                 self.dialog = Some(Dialog::Profiles);
             }
         }
+    }
+
+    /// Creates a profile named after the host (made unique if needed) and gives it to the host.
+    fn save_quick_profile(&mut self, form: &QuickProfileForm) -> Result<(), String> {
+        let Some(host) = self.catalog.host(form.host).cloned() else {
+            return Ok(());
+        };
+        let taken = |name: &str| {
+            self.profiles
+                .iter()
+                .any(|p| p.name.to_lowercase() == name.to_lowercase())
+        };
+        let mut name = host.name.clone();
+        let mut n = 2;
+        while taken(&name) {
+            name = format!("{} ({n})", host.name);
+            n += 1;
+        }
+        let profile = Profile {
+            name: name.clone(),
+            user: form.user.clone(),
+        };
+        secrets::create(self.vault.as_mut(), &profile, &form.password)
+            .map_err(|e| text::secrets_error(&e))?;
+        self.refresh_profiles();
+        let mut host = host;
+        host.credential = Some(name);
+        self.catalog
+            .update_host(host)
+            .map_err(|e| text::model_error(&e))?;
+        self.persist();
+        Ok(())
     }
 
     /// Writes the catalog to disk, if there is a place to write it.
@@ -604,9 +676,12 @@ mod tests {
         };
         form.name = name.to_owned();
         form.address = address.to_owned();
-        // SSH: its tabs open inside the window; RDP goes to mstsc, see below.
         form.protocol = Protocol::Ssh;
         app.apply(Action::ConfirmDialog);
+        // A host without a profile is offered one at once; these tests skip it.
+        if matches!(app.dialog, Some(Dialog::QuickProfile(_))) {
+            app.apply(Action::CancelDialog);
+        }
         assert!(app.dialog.is_none(), "dialog still open");
         app.catalog.hosts().last().unwrap().id
     }
@@ -877,6 +952,8 @@ mod tests {
         app.apply(Action::OpenHost(id));
         let job = recorded_ssh(&recorder);
         assert_eq!(job.user.as_deref(), Some("root"));
+        // Only the profile name travels; ssh asks HostCon for the password.
+        assert_eq!(job.password_profile.as_deref(), Some("Root lab"));
         assert!(app.tabs.is_empty());
 
         app.apply(Action::EditHost(id));
@@ -890,6 +967,64 @@ mod tests {
         let job = recorded_ssh(&recorder);
         assert_eq!(job.user.as_deref(), Some("admin"));
         assert_eq!(job.host.ssh.key.as_deref(), Some(r"C:\chiavi\nas"));
+    }
+
+    #[test]
+    fn a_new_host_without_profile_gets_one_from_the_quick_dialog() {
+        let mut app = app();
+        // Another profile already named like the host: the new one gets a free name.
+        app.apply(Action::NewProfile);
+        save_profile(&mut app, "srv", "altro", "pw");
+        app.apply(Action::CancelDialog);
+
+        app.apply(Action::NewHost);
+        let Some(Dialog::Host(form)) = &mut app.dialog else {
+            panic!("no dialog");
+        };
+        form.name = "srv".into();
+        form.address = "h".into();
+        app.apply(Action::ConfirmDialog);
+        let Some(Dialog::QuickProfile(form)) = &mut app.dialog else {
+            panic!("no quick dialog");
+        };
+        form.user = r"LAB\admin".into();
+        app.apply(Action::ConfirmDialog);
+        // No password: the dialog stays and says why.
+        let Some(Dialog::QuickProfile(form)) = &mut app.dialog else {
+            panic!("quick dialog closed");
+        };
+        assert!(form.error.is_some());
+        form.password = "pw-1".into();
+        app.apply(Action::ConfirmDialog);
+
+        assert!(app.dialog.is_none());
+        let id = app.catalog.hosts()[0].id;
+        assert_eq!(app.catalog.effective_credential(id), Some("srv (2)"));
+        assert_eq!(app.vault.password("srv (2)").unwrap(), "pw-1");
+    }
+
+    #[test]
+    fn no_quick_dialog_when_the_host_has_a_profile_or_is_edited() {
+        let mut app = app();
+        let folder = app.catalog.add_folder("Clienti", None).unwrap();
+        app.catalog
+            .set_folder_credential(folder, Some("Admin".into()))
+            .unwrap();
+        app.apply(Action::SelectFilter(Filter::Folder(folder)));
+        app.apply(Action::NewHost);
+        let Some(Dialog::Host(form)) = &mut app.dialog else {
+            panic!("no dialog");
+        };
+        form.name = "srv".into();
+        form.address = "h".into();
+        app.apply(Action::ConfirmDialog);
+        assert!(app.dialog.is_none());
+
+        let id = app.catalog.hosts()[0].id;
+        app.catalog.move_host(id, None).unwrap();
+        app.apply(Action::EditHost(id));
+        app.apply(Action::ConfirmDialog);
+        assert!(app.dialog.is_none());
     }
 
     #[test]

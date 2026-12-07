@@ -7,7 +7,8 @@ use eframe::egui::{
 };
 
 use crate::app::{
-    Action, Dialog, FolderForm, HostConApp, HostForm, ProfileForm, title_with_version,
+    Action, Dialog, FolderForm, HostConApp, HostForm, ProfileForm, QuickProfileForm,
+    title_with_version,
 };
 use crate::model::{Catalog, Host, Id, Protocol};
 use crate::secrets::Profile;
@@ -333,6 +334,14 @@ fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
                 profile_form(ui, form);
                 Some(text::SAVE)
             }
+            Dialog::QuickProfile(form) => {
+                let name = catalog
+                    .host(form.host)
+                    .map(|h| h.name.as_str())
+                    .unwrap_or("");
+                quick_profile_form(ui, name, form);
+                Some(text::SAVE)
+            }
             Dialog::DeleteProfile(name) => {
                 let (folders, hosts) = catalog.credential_users(name);
                 ui.label(text::confirm_delete_profile(name, folders, hosts));
@@ -362,10 +371,10 @@ fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
             {
                 actions.push(Action::ConfirmDialog);
             }
-            let leave = if confirm_label.is_some() {
-                text::CANCEL
-            } else {
-                text::CLOSE
+            let leave = match (confirm_label, &*dialog) {
+                (_, Dialog::QuickProfile(_)) => text::NOT_NOW,
+                (Some(_), _) => text::CANCEL,
+                (None, _) => text::CLOSE,
             };
             if ui.button(leave).clicked() {
                 actions.push(Action::CancelDialog);
@@ -617,6 +626,40 @@ fn profile_list(ui: &mut egui::Ui, profiles: &[Profile], actions: &mut Vec<Actio
     if ui.button(text::NEW_PROFILE).clicked() {
         actions.push(Action::NewProfile);
     }
+}
+
+/// Right after a new connection: user and password, nothing else.
+fn quick_profile_form(ui: &mut egui::Ui, host: &str, form: &mut QuickProfileForm) {
+    ui.heading(text::quick_profile_title(host));
+    ui.weak(text::QUICK_PROFILE_INTRO);
+    ui.add_space(6.0);
+    egui::Grid::new("quick_profile")
+        .num_columns(2)
+        .spacing(vec2(12.0, 8.0))
+        .show(ui, |ui| {
+            let label = ui.label(text::FIELD_USER);
+            let user = ui
+                .add(
+                    egui::TextEdit::singleline(&mut form.user)
+                        .hint_text(text::USER_HINT)
+                        .desired_width(f32::INFINITY),
+                )
+                .labelled_by(label.id);
+            if form.user.is_empty() && form.error.is_none() {
+                user.request_focus();
+            }
+            ui.end_row();
+
+            let label = ui.label(text::FIELD_PASSWORD);
+            ui.add(
+                egui::TextEdit::singleline(&mut form.password)
+                    .password(true)
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(label.id);
+            ui.end_row();
+        });
+    form_error(ui, form.error.as_deref());
 }
 
 fn profile_form(ui: &mut egui::Ui, form: &mut ProfileForm) {

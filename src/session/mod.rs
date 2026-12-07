@@ -13,6 +13,7 @@ use std::process::Command;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
+use crate::askpass;
 use crate::model::Host;
 use crate::secrets::{self, RdpLogin, SecretsError};
 use ssh_command::BadValue;
@@ -45,6 +46,9 @@ pub struct SshJob {
     pub host: Host,
     /// The user to sign in as; `None` lets OpenSSH choose (`~/.ssh/config`, Windows user).
     pub user: Option<String>,
+    /// Credential profile whose password `ssh` gets when it asks (see `askpass`); only its
+    /// name travels, in the environment of `ssh`.
+    pub password_profile: Option<String>,
 }
 
 /// A job a `Recorder` has seen.
@@ -257,21 +261,38 @@ fn run_ssh(job: SshJob) -> Result<(), SessionError> {
     if !ssh.exists() {
         return Err(SessionError::SshMissing);
     }
-    let args = ssh_command::ssh_args(&job.host, job.user.as_deref())?;
-    let started = match windows_terminal() {
-        Some(wt) => Command::new(wt)
-            .args(ssh_command::windows_terminal_args(
+    let saved_password = job.password_profile.is_some();
+    let args = ssh_command::ssh_args(&job.host, job.user.as_deref(), saved_password)?;
+    let mut command = match windows_terminal() {
+        // Windows Terminal hands this process's environment to the new tab.
+        Some(wt) => {
+            let mut command = Command::new(wt);
+            command.args(ssh_command::windows_terminal_args(
                 &job.host.name,
                 &ssh.to_string_lossy(),
                 &args,
-            ))
-            .spawn(),
-        None => Command::new(&ssh)
-            .args(&args)
-            .creation_flags(CREATE_NEW_CONSOLE)
-            .spawn(),
+            ));
+            command
+        }
+        None => {
+            let mut command = Command::new(&ssh);
+            command.args(&args).creation_flags(CREATE_NEW_CONSOLE);
+            command
+        }
     };
-    started.map(drop).map_err(SessionError::StartTerminal)
+    if let Some(profile) = &job.password_profile
+        && let Ok(hostcon) = std::env::current_exe()
+    {
+        // ssh asks HostCon itself (see `askpass`), even with a terminal at hand.
+        command
+            .env("SSH_ASKPASS", hostcon)
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            .env(askpass::PROFILE_VARIABLE, profile);
+    }
+    command
+        .spawn()
+        .map(drop)
+        .map_err(SessionError::StartTerminal)
 }
 
 /// Win32 `CREATE_NEW_CONSOLE`: the console program gets a window of its own.

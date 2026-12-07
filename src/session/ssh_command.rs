@@ -16,8 +16,13 @@ pub enum BadValue {
 }
 
 /// Arguments for `ssh.exe`: port, key and user when set, then the address after `--`, so
-/// that nothing in it can be read as an option.
-pub fn ssh_args(host: &Host, user: Option<&str>) -> Result<Vec<String>, BadValue> {
+/// that nothing in it can be read as an option. With `saved_password` the password comes from
+/// a profile: one try only, so a wrong saved password is not repeated against the account.
+pub fn ssh_args(
+    host: &Host,
+    user: Option<&str>,
+    saved_password: bool,
+) -> Result<Vec<String>, BadValue> {
     let address = host.address.trim();
     if address.is_empty()
         || address.starts_with('-')
@@ -46,6 +51,9 @@ pub fn ssh_args(host: &Host, user: Option<&str>) -> Result<Vec<String>, BadValue
             return Err(BadValue::User);
         }
         args.extend(["-l".to_owned(), user.to_owned()]);
+    }
+    if saved_password {
+        args.extend(["-o".to_owned(), "NumberOfPasswordPrompts=1".to_owned()]);
     }
     args.extend(["--".to_owned(), address.to_owned()]);
     Ok(args)
@@ -77,7 +85,10 @@ mod tests {
 
     #[test]
     fn only_the_address_when_nothing_else_is_set() {
-        assert_eq!(ssh_args(&host(), None).unwrap(), ["--", "web.example.test"]);
+        assert_eq!(
+            ssh_args(&host(), None, false).unwrap(),
+            ["--", "web.example.test"]
+        );
     }
 
     #[test]
@@ -85,7 +96,7 @@ mod tests {
         let mut host = host();
         host.port = Some(2222);
         host.ssh.key = Some(r" C:\Users\Giulio M\.ssh\id ed25519 ".into());
-        let args = ssh_args(&host, Some("mario rossi")).unwrap();
+        let args = ssh_args(&host, Some("mario rossi"), false).unwrap();
         assert_eq!(
             args,
             [
@@ -102,10 +113,18 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_password_gets_a_single_try() {
+        assert_eq!(
+            ssh_args(&host(), None, true).unwrap(),
+            ["-o", "NumberOfPasswordPrompts=1", "--", "web.example.test"]
+        );
+    }
+
+    #[test]
     fn the_default_port_is_not_written() {
         let mut host = host();
         host.port = Some(22);
-        assert_eq!(ssh_args(&host, None).unwrap().len(), 2);
+        assert_eq!(ssh_args(&host, None, false).unwrap().len(), 2);
     }
 
     #[test]
@@ -113,17 +132,21 @@ mod tests {
         for address in ["-oProxyCommand=calc", "web .test", "web\r\n.test", " "] {
             let mut host = host();
             host.address = address.into();
-            assert_eq!(ssh_args(&host, None), Err(BadValue::Address), "{address:?}");
+            assert_eq!(
+                ssh_args(&host, None, false),
+                Err(BadValue::Address),
+                "{address:?}"
+            );
         }
-        assert_eq!(ssh_args(&host(), Some("a\nb")), Err(BadValue::User));
+        assert_eq!(ssh_args(&host(), Some("a\nb"), false), Err(BadValue::User));
         let mut host = host();
         host.ssh.key = Some("k\0".into());
-        assert_eq!(ssh_args(&host, None), Err(BadValue::Key));
+        assert_eq!(ssh_args(&host, None, false), Err(BadValue::Key));
     }
 
     #[test]
     fn a_user_starting_with_a_dash_is_only_a_value() {
-        let args = ssh_args(&host(), Some("-oProxyCommand=calc")).unwrap();
+        let args = ssh_args(&host(), Some("-oProxyCommand=calc"), false).unwrap();
         assert_eq!(args[..2], ["-l", "-oProxyCommand=calc"]);
         assert_eq!(args[2..], ["--", "web.example.test"]);
     }

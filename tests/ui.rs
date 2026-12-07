@@ -81,8 +81,14 @@ fn a_connection_is_created_from_the_dialog() {
     harness.get_by_label(text::SAVE).click();
     harness.run();
 
+    // No profile yet: the small credentials window comes up; skipping it is allowed.
+    harness.get_by_label_contains("Credenziali per «srv-nuovo»");
+    harness.get_by_label(text::NOT_NOW).click();
+    harness.run();
+
     let app = harness.state();
     assert!(app.dialog.is_none());
+    assert_eq!(app.catalog.hosts()[0].credential, None);
     let host = &app.catalog.hosts()[0];
     assert_eq!(
         (host.name.as_str(), host.address.as_str()),
@@ -234,4 +240,45 @@ fn a_credential_profile_is_created_and_the_password_is_never_shown() {
     harness.get_by_label(text::CLOSE).click();
     harness.run();
     assert!(harness.state().dialog.is_none());
+}
+
+#[test]
+fn the_small_credentials_window_saves_a_profile_for_the_new_connection() {
+    let mut harness = harness(Catalog::default());
+    harness.get_by_label(text::NEW_HOST).click();
+    harness.run();
+    for (field, typed) in [
+        (text::FIELD_NAME, "nas"),
+        (text::FIELD_ADDRESS, "nas.lab.test"),
+    ] {
+        harness
+            .get_by_role_and_label(Role::TextInput, field)
+            .click();
+        harness.run();
+        harness
+            .get_by_role_and_label(Role::TextInput, field)
+            .type_text(typed);
+        harness.run();
+    }
+    harness.get_by_label(text::SAVE).click();
+    harness.run();
+
+    for (role, field, typed) in [
+        (Role::TextInput, text::FIELD_USER, "root"),
+        (Role::PasswordInput, text::FIELD_PASSWORD, "segreto-456"),
+    ] {
+        harness.get_by_role_and_label(role, field).click();
+        harness.run();
+        harness.get_by_role_and_label(role, field).type_text(typed);
+        harness.run();
+    }
+    assert!(harness.query_by_label_contains("segreto-456").is_none());
+    harness.get_by_label(text::SAVE).click();
+    harness.run();
+
+    let app = harness.state();
+    assert!(app.dialog.is_none());
+    assert_eq!(app.catalog.hosts()[0].credential.as_deref(), Some("nas"));
+    assert_eq!(app.profiles.len(), 1);
+    assert_eq!(app.profiles[0].user, "root");
 }
