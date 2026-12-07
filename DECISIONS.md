@@ -16,6 +16,8 @@ Formato: contesto, decisione, conseguenze. Una decisione non si cancella: si sup
 
 **Decisione.** (1) Subito: file `.rdp` temporaneo senza password + `mstsc.exe`, credenziali dall'archivio di Windows. Resta per sempre come «Apri in finestra esterna». (2) Poi: controllo ActiveX `MsTscAx` in una finestra figlia dentro la scheda, dopo uno spike che lo confermi **[DA VERIFICARE]**. (3) IronRDP solo come alternativa se (2) si rivela fragile.
 
+**Esito dello spike (2026-12-07).** Creazione, comandi, eventi, posizione e ridimensionamento del controllo dentro la finestra egui funzionano; resta la prova a mano di una sessione vera. Dettagli in `docs/spike-rdp-incorporato.md`.
+
 **Conseguenze.** L'app è utile già alla tappa M1. Tutto il codice COM/`unsafe` resta confinato in `session/rdp_embedded`.
 
 ## ADR-0003 — SSH: `ssh.exe` di sistema in ConPTY, terminale disegnato da noi (2026-12-07)
