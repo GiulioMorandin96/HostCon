@@ -87,13 +87,17 @@ impl eframe::App for Spike {
         let mut disconnect = false;
 
         egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Host");
-                ui.text_edit_singleline(&mut self.host);
+                ui.add(egui::TextEdit::singleline(&mut self.host).desired_width(170.0));
                 ui.label("Utente");
-                ui.text_edit_singleline(&mut self.user);
+                ui.add(egui::TextEdit::singleline(&mut self.user).desired_width(150.0));
                 ui.label("Password");
-                ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.password)
+                        .password(true)
+                        .desired_width(130.0),
+                );
                 connect |= ui.button("Connetti").clicked();
                 disconnect = ui.button("Disconnetti").clicked();
                 ui.checkbox(&mut self.visible, "Mostra sessione");
