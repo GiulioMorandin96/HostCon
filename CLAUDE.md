@@ -1,6 +1,6 @@
 # CLAUDE.md — HostCon
 
-HostCon è un'app Windows che aggrega le connessioni a host remoti (RDP, SSH e altri) con un'interfaccia minimale. Prende spunto da mRemoteNG. È scritta in Rust con `eframe`/egui. Prima di toccare il codice leggi `docs/analisi.md` (scelte, architettura, roadmap) e `DECISIONS.md`.
+HostCon è un'app per Windows e macOS che aggrega le connessioni a host remoti (RDP, SSH e altri) con un'interfaccia minimale. Prende spunto da mRemoteNG. È scritta in Rust con `eframe`/egui. Prima di toccare il codice leggi `docs/analisi.md` (scelte, architettura, roadmap) e `DECISIONS.md`.
 
 Repository: `GiulioMorandin96/HostCon` (privato). Cartella di lavoro: `D:\HostCon`.
 
@@ -8,8 +8,8 @@ Repository: `GiulioMorandin96/HostCon` (privato). Cartella di lavoro: `D:\HostCo
 
 - **Minimale prima di tutto.** Ogni schermata mostra il minimo che serve; il resto sta in «Avanzate», richiuso. Prima di aggiungere un campo, un pulsante o un'impostazione chiediti se si può farne a meno. Non copiare la densità di mRemoteNG.
 - **Leggera.** Un solo `.exe`, nessun runtime da installare, avvio immediato, niente lavoro a riposo (nessun ridisegno continuo, nessun polling stretto). Una dipendenza nuova va giustificata nella PR: cosa dà, quanto pesa.
-- **Nessun segreto su file.** Password, chiavi e token stanno solo nell'archivio credenziali di Windows. Mai in `connections.toml`, `settings.toml`, log, messaggi di errore, righe di comando visibili, test, Issue o PR. I file `.rdp` temporanei non contengono password e si cancellano dopo l'uso.
-- **Motori di sistema, non riscritture.** RDP usa il motore Microsoft (`mstsc.exe` o il controllo ActiveX), SSH usa l'OpenSSH di Windows. Non scrivere un client di protocollo da zero senza un ADR che lo decida.
+- **Nessun segreto su file.** Password, chiavi e token stanno solo nell'archivio credenziali di Windows o, su Mac, nel Portachiavi. Mai in `connections.toml`, `settings.toml`, log, messaggi di errore, righe di comando visibili, test, Issue o PR. I file `.rdp` temporanei non contengono password e si cancellano dopo l'uso.
+- **Motori di sistema, non riscritture.** RDP usa il motore Microsoft (`mstsc.exe` o il controllo ActiveX; su Mac «Windows App»), SSH usa l'OpenSSH di sistema. Non scrivere un client di protocollo da zero senza un ADR che lo decida.
 - **La via di riserva resta.** «Apri in finestra esterna» (`mstsc`, terminale esterno) deve funzionare sempre, anche quando esiste la versione incorporata.
 - **Licenze.** Ammesse: MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0 (non modificata), Unicode, BSL-1.0, e per i font OFL-1.1 e Ubuntu Font. L'elenco che fa testo è `deny.toml`. Vietate: GPL, AGPL, LGPL collegata staticamente. Se cambiano le dipendenze, `cargo deny check` deve passare.
 - **[DA VERIFICARE]** nei documenti significa: ipotesi da confermare con una prova. Scrivi codice che renda facile cambiare quel dettaglio; quando la prova conferma o smentisce, aggiorna il documento e togli il marcatore.
@@ -18,7 +18,7 @@ Repository: `GiulioMorandin96/HostCon` (privato). Cartella di lavoro: `D:\HostCo
 ## Convenzioni
 
 - Rust stable, edizione 2024. `cargo fmt` e `cargo clippy -D warnings` puliti prima di ogni commit.
-- Solo Windows 10/11 a 64 bit: niente codice o astrazioni per altri sistemi.
+- Piattaforme: Windows 10/11 a 64 bit e macOS 13+ su Apple Silicon (ADR-0009). Niente codice o astrazioni per altri sistemi. Il codice di un solo sistema sta dietro `#[cfg(windows)]` / `#[cfg(target_os = "macos")]`. Prima della PR, oltre ai controlli qui sotto, serve anche `cargo check --all-targets --target aarch64-apple-darwin`; clippy e test per Mac li esegue la CI.
 - `model` e `store` non dipendono da egui né dalle API di Windows e hanno test unitari. Il codice `unsafe` e COM sta solo nei moduli che lo dichiarano (`secrets`, `askpass`, `file_dialog`, `session/rdp_embedded` e `session/terminal`), con un commento `// SAFETY:` per ogni blocco.
 - Errori con `thiserror` nei moduli, `anyhow` solo in `main`. Niente `unwrap()`/`expect()` fuori dai test, salvo invarianti spiegate in un commento.
 - Niente runtime asincrono finché un ADR non lo introduce: lavori lunghi su thread, con canali verso l'interfaccia. L'interfaccia non si blocca mai su rete o disco.

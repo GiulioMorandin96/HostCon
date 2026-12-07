@@ -14,7 +14,7 @@ Il modello è mRemoteNG, ma con tre differenze volute:
 
 ### Cosa NON è (per ora)
 
-- Non è multipiattaforma: solo Windows 10/11 a 64 bit.
+- Non è multipiattaforma: solo Windows 10/11 a 64 bit. *Aggiornato il 2026-12-07 (ADR-0009):* anche macOS su Apple Silicon, in una prima versione ridotta (RDP solo in finestra esterna).
 - Non è un client RDP o SSH scritto da zero: usa i motori già presenti in Windows (vedi §5 e §6).
 - Non ha sincronizzazione cloud, utenti, ruoli, database condiviso. Il file delle connessioni è locale (si può mettere in una cartella sincronizzata, a scelta di chi usa).
 

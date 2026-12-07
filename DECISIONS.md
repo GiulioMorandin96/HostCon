@@ -121,3 +121,26 @@ Formato: contesto, decisione, conseguenze. Una decisione non si cancella: si sup
 - **Scheda.** Diventa 236×207: l'immagine 16:9 in alto, tagliata al centro se il desktop ha un'altra forma; senza immagine un riquadro scuro con la sigla del protocollo, così le schede restano tutte uguali.
 
 **Conseguenze.** Le schede sono più alte: se ne vedono meno per schermata. Provato su Windows 11 con un server Windows: basta la lettura della finestra. [DA VERIFICARE] se su Windows 10, o con un server che disegna con la GPU, serve la seconda via; e se 8 secondi bastano a un server lento.
+
+## ADR-0009 — macOS su Apple Silicon come seconda piattaforma (2026-12-07)
+
+**Contesto.** Issue #55: Giulio vuole HostCon anche su Mac, distribuito come `.dmg`. Questo ADR supera la riga «Solo Windows 10/11 a 64 bit» dell'ADR-0001. Il resto dell'ADR-0001 resta: Rust con `eframe`/egui. Fino a qui il codice usava solo API di Windows, quindi su macOS non si compilava.
+
+**Decisione.**
+- **Piattaforme.** Windows 10/11 a 64 bit, come prima, e macOS 13 o successivo, solo su Apple Silicon (`aarch64-apple-darwin`). I Mac Intel e Linux restano fuori.
+- **Windows non perde niente.** Ogni funzione per Windows resta com'è. Il codice di un solo sistema sta in moduli o funzioni con `#[cfg(windows)]` / `#[cfg(target_os = "macos")]`, scelti in un punto solo. `model`, `store`, `import`, il terminale disegnato e l'interfaccia restano comuni. Su Mac una funzione che non c'è non si mostra, per esempio «nella scheda» per RDP.
+- **Prima versione Mac, ridotta.**
+  - **Password:** Portachiavi di login dell'utente, con il crate `security-framework` (MIT/Apache-2.0, il più usato per le API di sicurezza di Apple, nessun codice C da compilare). Un profilo è una password generica con servizio `HostCon/profilo/<nome>` e account uguale all'utente, cioè lo stesso schema di nomi usato su Windows. Scartato `keyring`, che non elenca le voci, come già per Windows (ADR-0004).
+  - **SSH e terminale:** `/usr/bin/ssh` in uno pseudo-terminale Unix (`alacritty_terminal` lo supporta), con lo stesso `SSH_ASKPASS` verso HostCon. Le domande sì/no diventano una finestra di sistema (`osascript`). Nella finestra esterna si usa il Terminale di macOS.
+  - **RDP:** solo in finestra esterna. Il file `.rdp` temporaneo, senza password, si apre con «Windows App» di Microsoft (dal Mac App Store), che chiede e conserva la password da sé. Su Mac HostCon non passa la password a RDP: Windows App non legge credenziali da un altro programma. Niente RDP nella scheda e niente anteprima.
+  - **VNC:** «Condivisione schermo» di macOS (`open vnc://…`), oppure il visualizzatore indicato nelle Impostazioni. **Web:** il browser predefinito (`open`). **Telnet:** solo se nel `PATH` c'è un `telnet`, che macOS non installa più; altrimenti un messaggio.
+  - **Finestra «Apri» dell'importazione:** `osascript` (`choose file`), senza dipendenze. Trascinare i file sulla finestra funziona già.
+  - **Icone delle cartelle a colori:** su Mac solo in bianco e nero. Le emoji di Apple non sono glifi COLR.
+- **Dati.** Su Mac le connessioni e le impostazioni stanno in `~/Library/Application Support/HostCon`, con lo stesso formato e la stessa versione dei file di Windows. I file si possono quindi copiare da un sistema all'altro, mentre i profili delle credenziali vanno ricreati.
+- **Pacchetto.** `HostCon-<versione>-macOS.dmg` con `HostCon.app`, costruito da `hdiutil` e `iconutil` di sistema, senza strumenti esterni. L'app ha solo la firma «ad hoc» (`codesign -s -`), che su Apple Silicon è obbligatoria e gratuita. Niente firma Developer ID e niente notarizzazione: costano 99 $ all'anno. Il primo avvio richiede quindi un passaggio in più, che sta nelle note di rilascio. Su macOS 15 e successivi: aprire una volta, poi «Impostazioni di Sistema» › «Privacy e sicurezza» › «Apri comunque». In alternativa, da Terminale: `xattr -dr com.apple.quarantine /Applications/HostCon.app`. Si riapre la questione se HostCon esce dalla cerchia di pochi utenti, come per la firma su Windows (ADR-0007).
+- **CI.** Un job `macos-latest` (Apple Silicon) esegue clippy e i test a ogni PR. Il controllo dei formati resta su Windows. Su un repository privato i minuti macOS contano 10 volte quelli Linux: per questo c'è un solo job, con la cache di cargo. `cargo deny` controlla anche `aarch64-apple-darwin`. Un tag di rilascio costruisce sia l'installer Windows sia la `.dmg`.
+
+**Conseguenze.** Il lavoro è diviso in Issue, una dietro l'altra: compilazione per piattaforma (#56), Portachiavi (#57), terminale SSH (#58), RDP esterno (#59), pacchetto `.dmg` (#60). Sul PC di sviluppo, Windows, il codice Mac si controlla con `cargo check --target aarch64-apple-darwin`; clippy e i test girano sul runner macOS della CI. Chi prova a mano su un Mac vero, prima del rilascio, è Robiovol, con un MacBook Pro M5. Fino a quelle prove, il comportamento su Mac è **[DA VERIFICARE]**, in particolare:
+- il Portachiavi con un'app firmata solo «ad hoc», che potrebbe chiedere il permesso a ogni nuova versione;
+- l'apertura del `.rdp` in Windows App;
+- `SSH_ASKPASS` con `/usr/bin/ssh`.
