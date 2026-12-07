@@ -2,7 +2,7 @@
 
 Aggregatore di connessioni a host remoti per Windows e Mac: RDP, SSH e altri, in un'unica finestra minimale. Prende spunto da mRemoteNG, con meno cose in vista, avvio immediato e password custodite dall'archivio credenziali di Windows o dal Portachiavi del Mac.
 
-Stato: **0.1.1**. Roadmap e scelte in [docs/analisi.md](docs/analisi.md), decisioni in [DECISIONS.md](DECISIONS.md), regole di lavoro in [CLAUDE.md](CLAUDE.md).
+Stato: **0.2.0**. Roadmap e scelte in [docs/analisi.md](docs/analisi.md), decisioni in [DECISIONS.md](DECISIONS.md), regole di lavoro in [CLAUDE.md](CLAUDE.md).
 
 ## Installare
 
@@ -19,7 +19,7 @@ Dalla pagina dei rilasci su GitHub: `HostCon-<versione>-Setup.exe` (per il propr
 L'installer si può costruire anche in locale, con [NSIS](https://nsis.sourceforge.io) 3.13:
 
 ```powershell
-makensis /DVERSION=0.1.1 /DEXE=D:\HostCon\target\release\hostcon.exe /DOUT=D:\HostCon\dist packaging\windows\hostcon.nsi
+makensis /DVERSION=0.2.0 /DEXE=D:\HostCon\target\release\hostcon.exe /DOUT=D:\HostCon\dist packaging\windows\hostcon.nsi
 ```
 
 ## Compilare e avviare

@@ -4,9 +4,11 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+## 0.2.0 — 2026-12-08
+
 - Icone per le cartelle: in «Nuova cartella» e «Modifica» c'è la riga «Icona», con «Nessuna» (di serie) e dodici simboli da scegliere: logo Windows, pinguino Linux, chiave (SSH), server, rete, web, cloud, database, sicurezza, ufficio/cliente, casa, stella. L'icona compare davanti al nome nella colonna di sinistra e nella scelta della cartella di una connessione, così le cartelle si riconoscono a colpo d'occhio. Sotto le icone si sceglie «Bianco e nero» (di serie, del colore del testo) oppure «A colori»: le emoji a colori di Windows, lette dal sistema solo la prima volta che servono, e il logo Windows in blu (#51).
 - Colore di accento: in «Impostazioni», accanto a «Tema», si sceglie il colore della scheda in primo piano, della selezione e dei collegamenti tra blu (di serie), verde, viola, arancio, rosso, rosa e grigio. Vale subito, col tema chiaro come con quello scuro (#53).
-- Primo passo verso la versione per Mac (Apple Silicon): HostCon si compila e si prova anche su macOS. Su Windows non cambia niente. Per ora su Mac si aprono solo le pagine web; credenziali, SSH, RDP, VNC e il pacchetto `.dmg` arrivano con le prossime versioni (#56).
+- HostCon c'è anche per Mac (Apple Silicon, macOS 13 o successivo), con le stesse connessioni e le stesse impostazioni di Windows: i file si possono copiare da un sistema all'altro, i profili di credenziali vanno ricreati. Su Windows non cambia niente (#56).
 - Mac: i profili di credenziali (utente e password) stanno nel Portachiavi del Mac, come su Windows stanno nell'archivio credenziali. Si creano, cambiano e cancellano da «Credenziali», e l'importazione da mRemoteNG li salva lì (#57).
 - Mac: SSH funziona come su Windows, con il client SSH di macOS. Il doppio clic apre il terminale nella scheda; «Apri in finestra esterna» apre una finestra del Terminale. Con un profilo la password la dà HostCon dal Portachiavi; la domanda su una chiave host nuova compare in una finestra Sì/No (di serie «No»). Telnet funziona se è installato un client (per esempio con Homebrew), altrimenti HostCon dice come averlo (#58).
 - Mac: le connessioni RDP si aprono in «Windows App» di Microsoft (gratis dal Mac App Store), con indirizzo, porta, gateway e utente del profilo; la password la chiede e la ricorda Windows App, HostCon non la passa. VNC si apre in «Condivisione schermo» di macOS, o nel programma indicato nelle Impostazioni. «Importa…» apre la finestra «Apri» del Mac (#59).

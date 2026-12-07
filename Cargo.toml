@@ -1,6 +1,6 @@
 [package]
 name = "hostcon"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 description = "Minimal remote connection manager for Windows and macOS (RDP, SSH)"
 license = "LicenseRef-Proprietary"
