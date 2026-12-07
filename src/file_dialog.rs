@@ -1,7 +1,8 @@
-//! The Windows «Apri» dialog, to pick one or more files. It blocks the thread that calls it
-//! until the user chooses: call it away from the interface thread. It does not read the files.
+//! The «Apri» dialog, to pick one or more files: the common dialog of Windows, or on macOS the
+//! one of `osascript`. It blocks the thread that calls it until the user chooses: call it away
+//! from the interface thread. It does not read the files.
 //!
-//! This module declares `unsafe`: it calls the Win32 common dialog.
+//! This module declares `unsafe`: on Windows it calls the Win32 common dialog.
 #![allow(unsafe_code)]
 
 #[cfg(windows)]
@@ -24,17 +25,60 @@ use windows::core::{PCWSTR, PWSTR};
 #[cfg(windows)]
 const BUFFER: usize = 32 * 1024;
 
-/// No dialog on macOS yet (Issue #59): nothing is chosen. Dragging the files onto the window
-/// imports them all the same.
+/// On macOS the «Apri» dialog of `osascript` (`choose file`), with the extensions of
+/// `patterns` (`*.xml;*.rdp`) and the title as arguments of the script, never inside its text.
+/// It prints one POSIX path per line; cancelling ends it with an error, so nothing is chosen.
 #[cfg(not(windows))]
 pub fn pick_files(
     _owner: Option<isize>,
-    _title: &str,
+    title: &str,
     _filter: &str,
-    _patterns: &str,
-    _start: Option<&Path>,
+    patterns: &str,
+    start: Option<&Path>,
 ) -> Vec<PathBuf> {
-    Vec::new()
+    const SCRIPT: &str = "on run argv
+activate
+set exts to items 3 thru -1 of argv
+if item 2 of argv is \"\" then
+set chosen to choose file with prompt (item 1 of argv) of type exts with multiple selections allowed
+else
+set chosen to choose file with prompt (item 1 of argv) of type exts default location (POSIX file (item 2 of argv)) with multiple selections allowed
+end if
+set out to \"\"
+repeat with f in chosen
+set out to out & POSIX path of f & linefeed
+end repeat
+return out
+end run";
+    let start = start
+        .filter(|dir| dir.is_dir())
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut command = std::process::Command::new("/usr/bin/osascript");
+    command.args(["-e", SCRIPT, title, &start]);
+    command.args(extensions(patterns));
+    let Ok(output) = command.stderr(std::process::Stdio::null()).output() else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// `xml` and `rdp` from `*.xml;*.rdp`.
+#[cfg(not(windows))]
+fn extensions(patterns: &str) -> Vec<String> {
+    patterns
+        .split(';')
+        .filter_map(|p| p.trim().strip_prefix("*."))
+        .filter(|e| !e.is_empty() && !e.contains('*'))
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(windows)]
@@ -125,5 +169,16 @@ mod tests {
             ]
         );
         assert!(names(&[0, 0]).is_empty());
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod mac_tests {
+    use super::*;
+
+    #[test]
+    fn the_extensions_come_from_the_patterns() {
+        assert_eq!(extensions("*.xml;*.rdp"), ["xml", "rdp"]);
+        assert!(extensions("*.*").is_empty());
     }
 }

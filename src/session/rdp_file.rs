@@ -1,4 +1,5 @@
-//! Builds the text of a `.rdp` file for `mstsc.exe` from a host and its options.
+//! Builds the text of a `.rdp` file for `mstsc.exe` (or Windows App on macOS) from a host and
+//! its options.
 //! Pure text: no file access, no Windows APIs, and never a password — `mstsc` takes the
 //! password from the Windows credential store (`TERMSRV/<host>`), see `session`.
 

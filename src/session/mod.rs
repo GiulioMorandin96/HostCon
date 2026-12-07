@@ -40,6 +40,10 @@ use terminal::{GridSize, Terminal};
 /// every RDP session opens in the external client.
 pub const RDP_IN_TAB: bool = cfg!(windows);
 
+/// Whether the RDP client takes the password from HostCon (`mstsc` through `TERMSRV/<host>`).
+/// Windows App on macOS does not: it asks for it, so HostCon never reads it there.
+pub const RDP_PASSWORD: bool = cfg!(windows);
+
 /// User and password for one connection. The password is never printed.
 pub struct Login {
     pub user: String,
@@ -136,6 +140,9 @@ pub enum SessionError {
     Embed(String),
     #[error("cannot open the browser: {0}")]
     Browser(std::io::Error),
+    /// macOS: neither Windows App nor Microsoft Remote Desktop is installed.
+    #[error("no RDP client is installed")]
+    RdpClientMissing,
     /// This kind of session does not exist (yet) on this system.
     #[error("not available on this system")]
     NotHere,

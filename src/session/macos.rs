@@ -1,13 +1,17 @@
-//! How sessions open on macOS: SSH (`/usr/bin/ssh`) and Telnet (a `telnet` the user
-//! installed) in a terminal in a tab or in a window of the macOS Terminal, web pages in the
-//! default browser through `open`. RDP and VNC say they are not available yet (Issue #59).
+//! How sessions open on macOS: RDP in Microsoft's Windows App with a temporary `.rdp` file
+//! (never in a tab, never with a password), SSH (`/usr/bin/ssh`) and Telnet (a `telnet` the
+//! user installed) in a terminal in a tab or in a window of the macOS Terminal, VNC in Screen
+//! Sharing (or the viewer set), web pages in the default browser, all through `open`.
 //! It does not choose what to open: that is `session` and `app`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use super::terminal::TerminalJob;
-use super::{Notice, RdpJob, SessionError, SshJob, VncJob, askpass_env, ssh_command};
+use super::{
+    Notice, RdpJob, SessionError, SshJob, VncJob, askpass_env, rdp_file, ssh_command, vnc,
+};
 use crate::model::Protocol;
 
 /// The system's OpenSSH client.
@@ -17,12 +21,50 @@ const SSH: &str = "/usr/bin/ssh";
 /// looked at in any case.
 const TELNET_DIRS: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
 
-/// Not yet on macOS (Issue #59).
-pub(super) fn run_rdp(job: RdpJob, _file: &Path) -> Vec<Notice> {
-    vec![Notice::Failed {
-        host: job.host.name,
-        error: SessionError::NotHere,
-    }]
+/// Microsoft's RDP client for the Mac, by its names in Launch Services: «Windows App», and
+/// the older «Microsoft Remote Desktop» it replaced.
+const RDP_APPS: [&str; 2] = ["Windows App", "Microsoft Remote Desktop"];
+/// How long the `.rdp` file stays: `open` returns at once, so there is no end of the session
+/// to wait for; the client has read the file well before. [DA VERIFICARE] on a slow Mac.
+const RDP_FILE_LIFE: Duration = Duration::from_secs(60);
+
+/// Opens the host in Windows App with a temporary `.rdp` file, then removes the file. No
+/// password ever: Windows App asks for it and may keep it itself (ADR-0009); the profile's
+/// user is in the file.
+pub(super) fn run_rdp(job: RdpJob, file: &Path) -> Vec<Notice> {
+    let host = job.host.name.clone();
+    let user = job.login.map(|login| login.user);
+    let text = rdp_file::rdp_file(&job.host, user.as_deref());
+    let written = file
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(file, text));
+    if let Err(error) = written {
+        return vec![Notice::Failed {
+            host,
+            error: SessionError::File(error),
+        }];
+    }
+    let opened = RDP_APPS.iter().any(|app| {
+        Command::new("/usr/bin/open")
+            .args(["-a", app])
+            .arg(file)
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    });
+    if opened {
+        std::thread::sleep(RDP_FILE_LIFE);
+    }
+    let _ = std::fs::remove_file(file);
+    if opened {
+        Vec::new()
+    } else {
+        vec![Notice::Failed {
+            host,
+            error: SessionError::RdpClientMissing,
+        }]
+    }
 }
 
 /// The program a terminal runs for the host: `ssh`, or `telnet` for Telnet.
@@ -89,9 +131,25 @@ fn write_script(file: &Path, script: &str) -> std::io::Result<()> {
         .write_all(script.as_bytes())
 }
 
-/// Not yet on macOS (Issue #59).
-pub(super) fn run_vnc(_job: &VncJob) -> Result<(), SessionError> {
-    Err(SessionError::NotHere)
+/// Opens `vnc://host:port`: in the viewer set in the settings (an app, by name or path), or
+/// else in what macOS has for it, Screen Sharing. It does not wait.
+pub(super) fn run_vnc(job: &VncJob) -> Result<(), SessionError> {
+    let url = vnc::vnc_url(&job.host)?;
+    let mut command = Command::new("/usr/bin/open");
+    if let Some(viewer) = job
+        .viewer
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        command.args(["-a", viewer.trim_matches('"')]);
+    }
+    let status = command.arg(url).status().map_err(SessionError::VncStart)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(SessionError::VncViewerMissing)
+    }
 }
 
 /// A `telnet` installed by the user, if any.

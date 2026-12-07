@@ -398,6 +398,9 @@ pub struct HostConApp {
     /// Whether RDP opens in a tab: on this system only where the control exists (Windows);
     /// the tests keep it on to drive the tabs with a recorder on any system.
     rdp_in_tab: bool,
+    /// Whether the RDP client gets the profile's password: not on macOS, where Windows App asks
+    /// for it itself (the Keychain is then never read for RDP). On in the tests.
+    rdp_password: bool,
 }
 
 /// What the bar at the bottom of the window says.
@@ -503,6 +506,7 @@ impl HostConApp {
         self.with_vault(Box::new(SystemVault))
             .with_launcher(Box::new(ExternalLauncher::default()))
             .with_rdp_in_tab(crate::session::RDP_IN_TAB)
+            .with_rdp_password(crate::session::RDP_PASSWORD)
     }
 
     /// Opens sessions with the given launcher instead of only recording them.
@@ -570,6 +574,7 @@ impl HostConApp {
             previews_reading: None,
             previews_read: false,
             rdp_in_tab: true,
+            rdp_password: true,
         }
     }
 
@@ -577,6 +582,12 @@ impl HostConApp {
     pub fn with_previews_folder(mut self, folder: Option<PathBuf>) -> Self {
         self.previews_folder = folder;
         self.previews_read = false;
+        self
+    }
+
+    /// Whether the RDP client gets the password of the profile, or only its user.
+    pub fn with_rdp_password(mut self, password: bool) -> Self {
+        self.rdp_password = password;
         self
     }
 
@@ -1230,6 +1241,12 @@ impl HostConApp {
             .profiles
             .iter()
             .find(|p| p.name.to_lowercase() == name.to_lowercase());
+        if let Some(profile) = profile.filter(|_| !self.rdp_password) {
+            return Some(Login {
+                user: profile.user.clone(),
+                password: String::new(),
+            });
+        }
         match profile.map(|p| (p, self.vault.password(&p.name))) {
             Some((profile, Ok(password))) => Some(Login {
                 user: profile.user.clone(),
