@@ -254,6 +254,7 @@ pub const SETTING_PREVIEWS_HINT: &str = "Qualche secondo dopo l'accesso, e quand
      scheda, salva una piccola immagine del desktop remoto RDP e la mostra sul riquadro. Restano \
      solo su questo PC. Spento, non ne scatta più e cancella quelle salvate.";
 pub const SETTING_THEME: &str = "Tema";
+pub const SETTING_ACCENT: &str = "Accento";
 pub const SETTING_VNC_VIEWER: &str = "Visualizzatore VNC";
 pub const SETTING_VNC_VIEWER_HINT: &str = "vuoto = cerca TightVNC, TigerVNC, RealVNC o UltraVNC";
 pub const CHECK_UPDATES: &str = "Cerca aggiornamenti";
@@ -285,6 +286,19 @@ pub fn theme(theme: crate::settings::Theme) -> &'static str {
         crate::settings::Theme::System => "Come Windows",
         crate::settings::Theme::Dark => "Scuro",
         crate::settings::Theme::Light => "Chiaro",
+    }
+}
+
+pub fn accent(accent: crate::settings::Accent) -> &'static str {
+    use crate::settings::Accent;
+    match accent {
+        Accent::Blue => "Blu",
+        Accent::Green => "Verde",
+        Accent::Purple => "Viola",
+        Accent::Orange => "Arancio",
+        Accent::Red => "Rosso",
+        Accent::Pink => "Rosa",
+        Accent::Gray => "Grigio",
     }
 }
 

@@ -4,6 +4,8 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+- Colore di accento: in «Impostazioni», accanto a «Tema», si sceglie il colore della scheda in primo piano, della selezione e dei collegamenti tra blu (di serie), verde, viola, arancio, rosso, rosa e grigio. Vale subito, col tema chiaro come con quello scuro (#53).
+
 ## 0.1.1 — 2026-12-07
 
 - Barra in alto più chiara: a sinistra le schede («Dashboard» e le sessioni aperte), riquadrate, con quella in primo piano piena e sottolineata e la «×» dentro la scheda; a destra i comandi, come semplice testo che si incornicia sotto il mouse: prima quelli della sessione davanti («Schermo intero», «Apri in finestra esterna»), poi «Credenziali», «Importa…» e «Impostazioni» (#45).

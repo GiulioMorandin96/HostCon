@@ -12,7 +12,7 @@ use eframe::egui;
 
 use crate::import::{self, ImportError, Plan};
 use crate::reachability::{Reach, Reachability, Target};
-use crate::settings::{Settings, Theme};
+use crate::settings::{Accent, Settings, Theme};
 
 use crate::model::{Catalog, Host, Id, Protocol, RdpOptions, SshOptions, WebOptions};
 use crate::preview::Thumbnail;
@@ -373,8 +373,8 @@ pub struct HostConApp {
     pub settings: Settings,
     /// Where the settings are saved; `None` in tests.
     settings_path: Option<PathBuf>,
-    /// The theme last given to egui; `None` before the first frame.
-    theme_applied: Option<Theme>,
+    /// The theme and accent last given to egui; `None` before the first frame.
+    theme_applied: Option<(Theme, Accent)>,
     reachability: Reachability,
     /// Hosts opened from the search box: they live only as long as their tab.
     quick_hosts: Vec<Host>,
@@ -411,6 +411,7 @@ pub struct Message {
 pub struct SettingsForm {
     pub reachability: bool,
     pub theme: Theme,
+    pub accent: Accent,
     pub previews: bool,
     /// Path of the VNC viewer; empty looks for a known one.
     pub vnc_viewer: String,
@@ -615,6 +616,7 @@ impl HostConApp {
                 self.dialog = Some(Dialog::Settings(SettingsForm {
                     reachability: self.settings.reachability,
                     theme: self.settings.theme,
+                    accent: self.settings.accent,
                     previews: self.settings.previews,
                     vnc_viewer: self.settings.vnc_viewer.clone().unwrap_or_default(),
                     error: None,
@@ -1415,6 +1417,7 @@ impl HostConApp {
                 let mut settings = self.settings.clone();
                 settings.reachability = form.reachability;
                 settings.theme = form.theme;
+                settings.accent = form.accent;
                 settings.previews = form.previews;
                 settings.vnc_viewer =
                     Some(form.vnc_viewer.trim().to_owned()).filter(|v| !v.is_empty());
@@ -1586,15 +1589,22 @@ impl HostConApp {
     }
 
     fn apply_theme(&mut self, ctx: &egui::Context) {
-        if self.theme_applied == Some(self.settings.theme) {
+        let wanted = (self.settings.theme, self.settings.accent);
+        if self.theme_applied == Some(wanted) {
             return;
         }
-        self.theme_applied = Some(self.settings.theme);
+        self.theme_applied = Some(wanted);
         ctx.set_theme(match self.settings.theme {
             Theme::System => egui::ThemePreference::System,
             Theme::Dark => egui::ThemePreference::Dark,
             Theme::Light => egui::ThemePreference::Light,
         });
+        // Both themes get the accent, so that it holds when Windows switches light and dark.
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            ctx.style_mut_of(theme, |style| {
+                ui::paint_accent(&mut style.visuals, self.settings.accent);
+            });
+        }
     }
 
     /// While the Dashboard is in front and the setting is on, checks the hosts now and then;
@@ -2687,6 +2697,7 @@ mod tests {
         };
         form.reachability = false;
         form.theme = Theme::Dark;
+        form.accent = Accent::Green;
         app.apply(Action::ConfirmDialog);
         assert!(app.dialog.is_none());
         assert!(!app.settings.reachability);
@@ -2700,6 +2711,17 @@ mod tests {
         app.apply(Action::CancelDialog);
         assert_eq!(app.settings.theme, Theme::Dark);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn going_back_to_blue_restores_the_stock_colours() {
+        for stock in [egui::Visuals::dark(), egui::Visuals::light()] {
+            let mut visuals = stock.clone();
+            ui::paint_accent(&mut visuals, Accent::Green);
+            assert_ne!(visuals.selection, stock.selection);
+            ui::paint_accent(&mut visuals, Accent::Blue);
+            assert_eq!(visuals, stock);
+        }
     }
 
     #[test]

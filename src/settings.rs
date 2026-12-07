@@ -1,5 +1,5 @@
 //! The app's own settings, kept in `settings.toml` next to the connections: the reachability
-//! check, the theme, the previews of the remote desktops and the VNC viewer. Pure data with defaults: reading and writing the file
+//! check, the theme and its accent colour, the previews of the remote desktops and the VNC viewer. Pure data with defaults: reading and writing the file
 //! is in `store`. No secrets here, as in `connections.toml`.
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,51 @@ pub enum Theme {
     Light,
 }
 
+/// The colour of the tab in front, of the selection and of the links. A few fixed choices:
+/// the themes darken or lighten each one as they need.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    /// egui's own blue: the look is left as it comes.
+    #[default]
+    Blue,
+    Green,
+    Purple,
+    Orange,
+    Red,
+    Pink,
+    Gray,
+}
+
+impl Accent {
+    pub const ALL: [Accent; 7] = [
+        Accent::Blue,
+        Accent::Green,
+        Accent::Purple,
+        Accent::Orange,
+        Accent::Red,
+        Accent::Pink,
+        Accent::Gray,
+    ];
+
+    /// The full colour, as sRGB.
+    pub fn rgb(self) -> [u8; 3] {
+        match self {
+            Accent::Blue => [0x00, 0x9b, 0xff],
+            Accent::Green => [0x2e, 0xa0, 0x4f],
+            Accent::Purple => [0x8a, 0x5c, 0xd6],
+            Accent::Orange => [0xe0, 0x7a, 0x1f],
+            Accent::Red => [0xd6, 0x3a, 0x3a],
+            Accent::Pink => [0xd6, 0x4f, 0x9a],
+            Accent::Gray => [0x80, 0x88, 0x90],
+        }
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Accent::default()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Settings {
@@ -24,6 +69,9 @@ pub struct Settings {
     /// Checks now and then whether each host answers on its port, to show a dot on its card.
     pub reachability: bool,
     pub theme: Theme,
+    /// Left out of the file while it is the default, so that older builds still read it.
+    #[serde(skip_serializing_if = "Accent::is_default")]
+    pub accent: Accent,
     /// Takes a picture of each remote desktop in a tab, to show it on its card.
     pub previews: bool,
     /// The VNC viewer program; `None` looks for a known one where it is usually installed.
@@ -37,6 +85,7 @@ impl Default for Settings {
             version: SETTINGS_VERSION,
             reachability: true,
             theme: Theme::System,
+            accent: Accent::Blue,
             previews: true,
             vnc_viewer: None,
         }
@@ -69,5 +118,17 @@ mod tests {
             text,
             "version = 1\nreachability = true\ntheme = \"system\"\npreviews = true\n"
         );
+    }
+
+    #[test]
+    fn a_chosen_accent_is_kept() {
+        let settings = Settings {
+            accent: Accent::Purple,
+            ..Settings::default()
+        };
+        let text = toml::to_string_pretty(&settings).unwrap();
+        assert!(text.contains("accent = \"purple\"\n"));
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(back.accent, Accent::Purple);
     }
 }
