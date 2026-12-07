@@ -39,6 +39,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      # The login Keychain of the runner: writes, reads and removes a test profile.
+      - run: cargo test keychain -- --ignored
 
   licenses:
     name: cargo deny

@@ -61,6 +61,12 @@ windows = { version = "0.101", features = [
 # The `implement`/`interface` macros of the RDP event sink need it by name (same crate family).
 windows-core = "0.101"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The login Keychain for the credential profiles (ADR-0009): safe bindings to Security.framework,
+# MIT/Apache-2.0, no C to build. Brings core-foundation and security-framework-sys (same author
+# family), bitflags and libc; default features off (they are only for TLS).
+security-framework = { version = "3.7", default-features = false }
+
 [lints.rust]
 # Denied everywhere except the modules that declare it (`secrets`, `askpass`,
 # `session::rdp_embedded`, `session::terminal`, `file_dialog`).

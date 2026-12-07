@@ -23,7 +23,6 @@ pub use windows::{
 };
 
 /// Every HostCon entry in the credential store starts with this.
-#[cfg_attr(not(windows), allow(dead_code))]
 const TARGET_PREFIX: &str = "HostCon/profilo/";
 
 /// A reusable identity. `user` may carry the domain (`DOMINIO\utente` or `utente@dominio`).
@@ -50,9 +49,6 @@ pub enum SecretsError {
     /// The system error code; never carries the secret.
     #[error("credential store error {0:#010x}")]
     Store(i32),
-    /// This system has no credential store HostCon can use yet.
-    #[error("no credential store on this system")]
-    Unavailable,
 }
 
 /// Where profiles live. The real one is `SystemVault`; tests use `MemoryVault`.
