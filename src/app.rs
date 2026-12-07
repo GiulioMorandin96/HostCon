@@ -806,11 +806,11 @@ mod tests {
         };
         form.name = "srv".into();
         form.address = "h".into();
-        form.rdp.windowed = true;
+        form.rdp.windowed = false;
         form.gateway = " gw.lab.test ".into();
         app.apply(Action::ConfirmDialog);
         let rdp = &app.catalog.hosts()[0].rdp;
-        assert!(rdp.windowed && rdp.clipboard);
+        assert!(!rdp.windowed && rdp.clipboard);
         assert_eq!(rdp.gateway.as_deref(), Some("gw.lab.test"));
     }
 

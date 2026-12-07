@@ -249,7 +249,7 @@ mod tests {
         assert!(!text.contains("[hosts.rdp]"), "{text}");
 
         let mut dc = catalog.hosts()[0].clone();
-        dc.rdp.windowed = true;
+        dc.rdp.windowed = false;
         dc.rdp.clipboard = false;
         dc.rdp.gateway = Some("gw.example.test".into());
         catalog.update_host(dc).unwrap();
@@ -257,7 +257,7 @@ mod tests {
         save(&dir.file(), &catalog).unwrap();
         let text = fs::read_to_string(dir.file()).unwrap();
         assert!(
-            text.contains("windowed = true") && !text.contains("all_screens"),
+            text.contains("windowed = false") && !text.contains("all_screens"),
             "{text}"
         );
         assert_eq!(load(&dir.file()).unwrap(), catalog);

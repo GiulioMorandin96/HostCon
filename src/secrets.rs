@@ -321,25 +321,47 @@ fn delete_credential(target: &HSTRING, kind: CRED_TYPE) -> Result<(), SecretsErr
     unsafe { CredDeleteW(PCWSTR(target.as_ptr()), kind, None) }.map_err(store_error)
 }
 
-/// The comment of an entry, `Ok(None)` when it has none, `NotFound` when there is no entry.
-/// Never reads the password.
-fn read_comment(target: &HSTRING, kind: CRED_TYPE) -> Result<Option<String>, SecretsError> {
+/// Comment and user of an entry; `NotFound` when there is no entry. Never reads the password.
+fn read_entry(target: &HSTRING, kind: CRED_TYPE) -> Result<EntryInfo, SecretsError> {
     let mut credential: *mut CREDENTIALW = std::ptr::null_mut();
     // SAFETY: the out-pointer is valid; on success it points to a credential owned by the
     // system until CredFree.
     unsafe { CredReadW(target, kind, None, &mut credential) }.map_err(store_error)?;
     let _buffer = CredBuffer(credential.cast());
-    // SAFETY: `credential` is valid while `_buffer` lives; the comment, when present, is a
-    // NUL-terminated string inside it.
-    let comment = unsafe {
-        let comment = (*credential).Comment;
-        if comment.is_null() {
-            None
-        } else {
-            comment.to_string().ok()
-        }
+    // SAFETY: `credential` is valid while `_buffer` lives; comment and user, when present,
+    // are NUL-terminated strings inside it.
+    let (comment, user) = unsafe {
+        let read = |text: PWSTR| {
+            if text.is_null() {
+                None
+            } else {
+                text.to_string().ok()
+            }
+        };
+        (
+            (read)((*credential).Comment),
+            (read)((*credential).UserName),
+        )
     };
-    Ok(comment)
+    Ok(EntryInfo { comment, user })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct EntryInfo {
+    comment: Option<String>,
+    user: Option<String>,
+}
+
+/// `mstsc` saves Microsoft accounts as `MicrosoftAccount\<user>`: same person either way.
+fn same_user(a: &str, b: &str) -> bool {
+    let plain = |user: &str| {
+        let lower = user.trim().to_lowercase();
+        lower
+            .strip_prefix("microsoftaccount\\")
+            .map(str::to_owned)
+            .unwrap_or(lower)
+    };
+    plain(a) == plain(b)
 }
 
 /// Marks the `TERMSRV/…` entries written by HostCon, so that only those are ever removed.
@@ -352,7 +374,8 @@ pub enum RdpLogin {
     Written,
     /// Windows already had credentials for this host, saved by someone else (for example
     /// «Ricorda credenziali» in `mstsc`): they are left alone and `mstsc` uses them.
-    AlreadySaved,
+    /// `same_user`: they are for the same user as the profile, nothing to tell.
+    AlreadySaved { same_user: bool },
 }
 
 fn rdp_target(address: &str) -> HSTRING {
@@ -368,9 +391,10 @@ pub fn store_rdp_login(
 ) -> Result<RdpLogin, SecretsError> {
     let target = rdp_target(address);
     for kind in [CRED_TYPE_DOMAIN_PASSWORD, CRED_TYPE_GENERIC] {
-        match read_comment(&target, kind) {
-            Ok(comment) if comment.as_deref() != Some(RDP_COMMENT) => {
-                return Ok(RdpLogin::AlreadySaved);
+        match read_entry(&target, kind) {
+            Ok(entry) if entry.comment.as_deref() != Some(RDP_COMMENT) => {
+                let same_user = entry.user.is_some_and(|saved| same_user(&saved, user));
+                return Ok(RdpLogin::AlreadySaved { same_user });
             }
             Ok(_) | Err(SecretsError::NotFound) => {}
             Err(other) => return Err(other),
@@ -391,8 +415,8 @@ pub fn store_rdp_login(
 /// Removes `TERMSRV/<address>` if HostCon wrote it; anything else stays.
 pub fn forget_rdp_login(address: &str) -> Result<(), SecretsError> {
     let target = rdp_target(address);
-    match read_comment(&target, CRED_TYPE_DOMAIN_PASSWORD) {
-        Ok(Some(comment)) if comment == RDP_COMMENT => {
+    match read_entry(&target, CRED_TYPE_DOMAIN_PASSWORD) {
+        Ok(entry) if entry.comment.as_deref() == Some(RDP_COMMENT) => {
             delete_credential(&target, CRED_TYPE_DOMAIN_PASSWORD)
         }
         Ok(_) | Err(SecretsError::NotFound) => Ok(()),
@@ -470,6 +494,13 @@ mod tests {
     }
 
     #[test]
+    fn a_microsoft_account_prefix_is_the_same_user() {
+        assert!(same_user(r"MicrosoftAccount\rup-dev", "RUP-dev"));
+        assert!(same_user(r"LAB\admin", r"lab\Admin"));
+        assert!(!same_user(r"LAB\admin", "admin"));
+    }
+
+    #[test]
     fn errors_never_show_the_password() {
         let error = SecretsError::Store(-2147023728);
         assert!(!format!("{error} {error:?}").contains("pw"));
@@ -489,8 +520,9 @@ mod tests {
             RdpLogin::Written
         );
         assert_eq!(
-            read_comment(&target, CRED_TYPE_DOMAIN_PASSWORD)
+            read_entry(&target, CRED_TYPE_DOMAIN_PASSWORD)
                 .unwrap()
+                .comment
                 .as_deref(),
             Some(RDP_COMMENT)
         );
@@ -501,7 +533,7 @@ mod tests {
         );
         forget_rdp_login(host).unwrap();
         assert_eq!(
-            read_comment(&target, CRED_TYPE_DOMAIN_PASSWORD),
+            read_entry(&target, CRED_TYPE_DOMAIN_PASSWORD),
             Err(SecretsError::NotFound)
         );
 
@@ -517,10 +549,19 @@ mod tests {
         .unwrap();
         assert_eq!(
             store_rdp_login(host, "prova", "pw").unwrap(),
-            RdpLogin::AlreadySaved
+            RdpLogin::AlreadySaved { same_user: false }
+        );
+        assert_eq!(
+            store_rdp_login(host, "ALTRO", "pw").unwrap(),
+            RdpLogin::AlreadySaved { same_user: true }
         );
         forget_rdp_login(host).unwrap();
-        assert_eq!(read_comment(&target, CRED_TYPE_DOMAIN_PASSWORD), Ok(None));
+        assert_eq!(
+            read_entry(&target, CRED_TYPE_DOMAIN_PASSWORD)
+                .unwrap()
+                .comment,
+            None
+        );
         delete_credential(&target, CRED_TYPE_DOMAIN_PASSWORD).unwrap();
     }
 
