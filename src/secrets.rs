@@ -100,6 +100,16 @@ pub fn update(
     Ok(())
 }
 
+/// Removes every profile, for the uninstaller (`hostcon.exe --forget-profiles`) when the
+/// user chooses to take their data away too. Returns how many went.
+pub fn delete_all(vault: &mut dyn Vault) -> Result<usize, SecretsError> {
+    let profiles = vault.list()?;
+    for profile in &profiles {
+        vault.delete(&profile.name)?;
+    }
+    Ok(profiles.len())
+}
+
 fn cleaned(profile: &Profile) -> Result<Profile, SecretsError> {
     let name = profile.name.trim();
     let user = profile.user.trim();
@@ -438,6 +448,16 @@ mod tests {
             name: name.into(),
             user: user.into(),
         }
+    }
+
+    #[test]
+    fn delete_all_empties_the_vault() {
+        let mut vault = MemoryVault::default();
+        create(&mut vault, &profile("Uno", "a"), "p1").unwrap();
+        create(&mut vault, &profile("Due", "b"), "p2").unwrap();
+        assert_eq!(delete_all(&mut vault), Ok(2));
+        assert!(vault.list().unwrap().is_empty());
+        assert_eq!(delete_all(&mut vault), Ok(0));
     }
 
     #[test]

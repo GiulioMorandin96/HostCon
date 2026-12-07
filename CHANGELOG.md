@@ -2,7 +2,11 @@
 
 Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa l'app.
 
-## Non ancora rilasciato
+## 0.1.0 — 2026-12-07
+
+La prima versione da installare.
+
+- Installazione: `HostCon-0.1.0-Setup.exe` installa HostCon solo per il proprio utente, senza permessi di amministratore, con la voce nel menu Start, l'icona sul desktop se si vuole e la voce in Impostazioni › App per disinstallarlo. Se HostCon è aperto chiede di chiuderlo. Lanciato di nuovo aggiorna, tenendo cartella e dati. Disinstallando, connessioni, impostazioni e profili di credenziali restano, salvo dire «Sì» alla domanda. C'è anche la versione portabile, uno zip con il solo `hostcon.exe`. Windows può avvisare che l'installer non è firmato: «Ulteriori informazioni» › «Esegui comunque» (#14).
 
 - HostCon ha la sua icona: un quadrato blu con una «H» bianca, i cui due montanti (gli host) sono uniti da un collegamento. Compare nella finestra, nella barra delle applicazioni, in Esplora file e nei collegamenti; nelle proprietà del file ci sono anche nome e versione (#38).
 - Ctrl+Q non chiude più HostCon: prima chiudeva subito la finestra e tutte le sessioni aperte, senza chiedere. HostCon si chiude con la X della finestra. Ctrl +/− (e Ctrl+0) ingrandiscono e riducono l'interfaccia; con un terminale davanti vanno al programma. Le scorciatoie nelle Impostazioni lo dicono (#23).
