@@ -16,7 +16,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title(app::APP_NAME)
             .with_inner_size([1100.0, 700.0])
-            .with_min_inner_size([640.0, 400.0]),
+            .with_min_inner_size([640.0, 400.0])
+            .with_icon(window_icon()),
         ..Default::default()
     };
 
@@ -28,6 +29,17 @@ fn main() -> eframe::Result {
             Ok(Box::new(app::HostConApp::load().with_parent_window(parent)))
         }),
     )
+}
+
+/// The icon of the window and its taskbar button, 64×64 RGBA drawn by `assets/icona.ps1`
+/// (the `.exe` gets the same icon as a resource, see `build.rs`).
+fn window_icon() -> egui::IconData {
+    const SIZE: u32 = 64;
+    egui::IconData {
+        rgba: include_bytes!("../assets/icon-64.rgba").to_vec(),
+        width: SIZE,
+        height: SIZE,
+    }
 }
 
 /// Handle of the main window: RDP sessions open inside it.

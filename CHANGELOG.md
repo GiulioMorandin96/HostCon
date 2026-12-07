@@ -4,6 +4,7 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+- HostCon ha la sua icona: un quadrato blu con una «H» bianca, i cui due montanti (gli host) sono uniti da un collegamento. Compare nella finestra, nella barra delle applicazioni, in Esplora file e nei collegamenti; nelle proprietà del file ci sono anche nome e versione (#38).
 - Ctrl+Q non chiude più HostCon: prima chiudeva subito la finestra e tutte le sessioni aperte, senza chiedere. HostCon si chiude con la X della finestra. Ctrl +/− (e Ctrl+0) ingrandiscono e riducono l'interfaccia; con un terminale davanti vanno al programma. Le scorciatoie nelle Impostazioni lo dicono (#23).
 - La barra in basso distingue gli errori, in rosso come prima, dalle informazioni, nel colore normale del testo: per esempio «Importate 5 connessioni…» non sembra più un errore. Si chiude ancora con «×» (#28).
 - VNC: nuovo protocollo «VNC» (porta 5900 di serie). Il doppio clic apre l'host nel visualizzatore VNC installato: quello indicato in «Impostazioni» › «Visualizzatore VNC», oppure, se il campo è vuoto, il primo trovato tra TightVNC, TigerVNC, RealVNC e UltraVNC. La password la chiede il visualizzatore, HostCon non la passa mai. Se non c'è nessun visualizzatore, la barra in basso dice cosa fare. Funziona anche dalla ricerca (`vnc pc:5901`) e dall'importazione da mRemoteNG; il riepilogo dell'importazione conta ogni protocollo (#31).
