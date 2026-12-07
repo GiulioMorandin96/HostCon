@@ -6,7 +6,9 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use hostcon::app::{Dialog, HostConApp};
 use hostcon::model::{Catalog, Host, Protocol};
+use hostcon::reachability::Reach;
 use hostcon::session::{Job, Recorder};
+use hostcon::settings::Settings;
 use hostcon::text;
 use hostcon::view::Filter;
 
@@ -433,4 +435,94 @@ fn the_import_preview_says_what_comes_in_and_imports_on_confirm() {
     assert_eq!(names, ["Ufficio", "Magazzino"]);
     assert_eq!(app.catalog.hosts()[1].port, Some(3390));
     assert!(app.catalog.folders().is_empty());
+}
+
+#[test]
+fn ssh_typed_in_the_search_connects_without_saving() {
+    let (mut harness, recorder) = harness_recording(sample());
+    harness.key_press_modifiers(Modifiers::CTRL, Key::K);
+    harness.run();
+    harness
+        .get_by_role(Role::TextInput)
+        .type_text("ssh root@nas.lab.test");
+    harness.run();
+    harness.get_by_label(&text::quick_connect("ssh root@nas.lab.test"));
+
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(opened(&recorder), ["ssh root@nas.lab.test"]);
+    let app = harness.state();
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.catalog.hosts().len(), 2);
+}
+
+#[test]
+fn shortcuts_open_a_new_connection_the_settings_and_move_between_tabs() {
+    let mut harness = harness(sample());
+    // The SSH host opens a terminal tab: from there Ctrl+Tab still moves, Ctrl+N does not
+    // open anything (it belongs to the program), Ctrl+F4 closes the tab.
+    for _ in 0..2 {
+        harness
+            .get_by_role_and_label(Role::Button, "web-01")
+            .click();
+        harness.step();
+    }
+    harness.run();
+    assert_eq!(harness.state().active, Some(0));
+    harness.key_press_modifiers(Modifiers::CTRL, Key::N);
+    harness.run();
+    assert!(harness.state().dialog.is_none());
+    harness.key_press_modifiers(Modifiers::CTRL, Key::Tab);
+    harness.run();
+    assert_eq!(harness.state().active, None);
+    harness.key_press_modifiers(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab);
+    harness.run();
+    assert_eq!(harness.state().active, Some(0));
+    harness.key_press_modifiers(Modifiers::CTRL, Key::F4);
+    harness.run();
+    assert!(harness.state().tabs.is_empty());
+
+    // On the Dashboard Ctrl+N and Ctrl+, open their dialogs.
+    harness.key_press_modifiers(Modifiers::CTRL, Key::N);
+    harness.run();
+    harness.get_by_label(text::HOST_NEW_TITLE);
+    harness.get_by_label(text::CANCEL).click();
+    harness.run();
+    harness.key_press_modifiers(Modifiers::CTRL, Key::Comma);
+    harness.run();
+    assert!(matches!(harness.state().dialog, Some(Dialog::Settings(_))));
+    harness.get_by_label(text::CANCEL).click();
+    harness.run();
+    assert!(harness.state().dialog.is_none());
+}
+
+#[test]
+fn a_host_that_answers_gets_a_dot_and_none_when_checks_are_off() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut catalog = Catalog::default();
+    let mut host = Host::new("locale", "127.0.0.1", Protocol::Ssh);
+    host.port = Some(listener.local_addr().unwrap().port());
+    let id = catalog.add_host(host).unwrap();
+
+    let app = HostConApp::with_catalog(catalog, None)
+        .with_launcher(Box::new(Recorder::default()))
+        .with_settings(Settings::default(), None);
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1000.0, 640.0))
+        .build_ui_state(|root, app: &mut HostConApp| app.frame(root), app);
+    let start = std::time::Instant::now();
+    while harness.state().reach(id).is_none() && start.elapsed().as_secs() < 10 {
+        harness.step();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(harness.state().reach(id), Some(Reach::Up));
+
+    harness.get_by_label(text::SETTINGS).click();
+    harness.run();
+    harness.get_by_label(text::SETTING_REACHABILITY).click();
+    harness.run();
+    harness.get_by_label(text::SAVE).click();
+    harness.run();
+    assert!(!harness.state().settings.reachability);
+    assert_eq!(harness.state().reach(id), None);
 }

@@ -233,6 +233,55 @@ pub fn save_failed(reason: &str) -> String {
     format!("Impossibile salvare le connessioni: {reason}")
 }
 
+pub const SETTINGS: &str = "Impostazioni";
+pub const SETTING_REACHABILITY: &str = "Controlla se gli host rispondono";
+pub const SETTING_REACHABILITY_HINT: &str = "Ogni minuto, mentre si vede la Dashboard, prova ad \
+     aprire la porta di ogni host (senza accedere) e mette un pallino sul riquadro: pieno se \
+     risponde, vuoto se no. Spento, non parte nessun controllo.";
+pub const SETTING_THEME: &str = "Tema";
+pub const SHORTCUTS: &str = "Scorciatoie da tastiera";
+/// Key and what it does; in a session window (RDP) the keys go to the remote PC.
+pub const SHORTCUT_LIST: [(&str, &str); 6] = [
+    ("Ctrl+K", "cerca"),
+    ("Invio", "nella ricerca, connette al primo risultato"),
+    ("Ctrl+N", "nuova connessione"),
+    ("Ctrl+Tab", "scheda successiva (con Maiusc: precedente)"),
+    ("Ctrl+F4", "chiude la scheda"),
+    ("Ctrl+,", "impostazioni"),
+];
+pub const SHORTCUTS_NOTE: &str = "Connessione al volo: nella ricerca «rdp indirizzo» oppure \
+     «ssh utente@host», poi Invio; non si salva nulla.\nCon un terminale davanti Ctrl+K, Ctrl+N \
+     e Ctrl+, vanno al programma. In una sessione RDP tutti i tasti vanno al PC remoto: per \
+     tornare qui si usa il mouse.";
+
+pub fn theme(theme: crate::settings::Theme) -> &'static str {
+    match theme {
+        crate::settings::Theme::System => "Come Windows",
+        crate::settings::Theme::Dark => "Scuro",
+        crate::settings::Theme::Light => "Chiaro",
+    }
+}
+
+pub fn settings_load_failed(reason: &str) -> String {
+    format!("Impossibile leggere le impostazioni ({reason}): valgono quelle di serie.")
+}
+
+pub fn settings_save_failed(reason: &str) -> String {
+    format!("Impossibile salvare le impostazioni: {reason}")
+}
+
+pub fn reach(reach: crate::reachability::Reach, port: u16) -> String {
+    match reach {
+        crate::reachability::Reach::Up => format!("Risponde sulla porta {port}"),
+        crate::reachability::Reach::Down => format!("Non risponde sulla porta {port}"),
+    }
+}
+
+/// The button that opens a connection typed in the search box.
+pub fn quick_connect(name: &str) -> String {
+    format!("Connetti a «{name}» senza salvarla (Invio)")
+}
+
 pub fn model_error(error: &ModelError) -> String {
     match error {
         ModelError::EmptyName => "Il nome è obbligatorio.".to_owned(),

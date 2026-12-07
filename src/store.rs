@@ -1,6 +1,7 @@
-//! Reads and writes the catalog as `connections.toml`.
+//! Reads and writes the catalog as `connections.toml` and the app's settings as
+//! `settings.toml`, in `%APPDATA%\HostCon`.
 //! Writes are atomic (temporary file + rename) and keep the previous file as `.bak`.
-//! Knows nothing about the UI or the credential store: the file never holds secrets.
+//! Knows nothing about the UI or the credential store: the files never hold secrets.
 
 use std::fs;
 use std::io::{self, Write};
@@ -9,8 +10,10 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::model::{Catalog, FORMAT_VERSION, ModelError};
+use crate::settings::{SETTINGS_VERSION, Settings};
 
 const FILE_NAME: &str = "connections.toml";
+const SETTINGS_FILE_NAME: &str = "settings.toml";
 const APP_FOLDER: &str = "HostCon";
 
 #[derive(Debug, Error)]
@@ -19,7 +22,7 @@ pub enum StoreError {
     NoAppData,
     #[error("cannot access {path}: {source}")]
     Io { path: PathBuf, source: io::Error },
-    #[error("{path} is not a valid connections file: {source}")]
+    #[error("{path} is not valid: {source}")]
     Parse {
         path: PathBuf,
         source: Box<toml::de::Error>,
@@ -40,10 +43,45 @@ pub enum StoreError {
 
 /// `%APPDATA%\HostCon\connections.toml`.
 pub fn default_path() -> Result<PathBuf, StoreError> {
+    app_folder().map(|folder| folder.join(FILE_NAME))
+}
+
+/// `%APPDATA%\HostCon\settings.toml`.
+pub fn settings_path() -> Result<PathBuf, StoreError> {
+    app_folder().map(|folder| folder.join(SETTINGS_FILE_NAME))
+}
+
+fn app_folder() -> Result<PathBuf, StoreError> {
     let appdata = std::env::var_os("APPDATA")
         .filter(|v| !v.is_empty())
         .ok_or(StoreError::NoAppData)?;
-    Ok(PathBuf::from(appdata).join(APP_FOLDER).join(FILE_NAME))
+    Ok(PathBuf::from(appdata).join(APP_FOLDER))
+}
+
+/// Loads the settings. A missing file gives the defaults; a missing value takes its default.
+pub fn load_settings(path: &Path) -> Result<Settings, StoreError> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Settings::default()),
+        Err(source) => return Err(io_error(path, source)),
+    };
+    let settings: Settings = toml::from_str(&text).map_err(|source| StoreError::Parse {
+        path: path.to_owned(),
+        source: Box::new(source),
+    })?;
+    if settings.version() > SETTINGS_VERSION {
+        return Err(StoreError::UnsupportedVersion {
+            path: path.to_owned(),
+            found: settings.version(),
+            supported: SETTINGS_VERSION,
+        });
+    }
+    Ok(settings)
+}
+
+/// Saves the settings, atomically like the connections.
+pub fn save_settings(path: &Path, settings: &Settings) -> Result<(), StoreError> {
+    write_atomic(path, &toml::to_string_pretty(settings)?)
 }
 
 /// Where the previous version of `path` is kept.
@@ -81,8 +119,11 @@ pub fn load(path: &Path) -> Result<Catalog, StoreError> {
 /// Saves the catalog. The file on disk is either the old one or the new one, never half of it.
 pub fn save(path: &Path, catalog: &Catalog) -> Result<(), StoreError> {
     catalog.validate()?;
-    let text = toml::to_string_pretty(catalog)?;
+    write_atomic(path, &toml::to_string_pretty(catalog)?)
+}
 
+/// Writes `text` to a temporary file, keeps the old file as `.bak`, then renames.
+fn write_atomic(path: &Path, text: &str) -> Result<(), StoreError> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder).map_err(|e| io_error(folder, e))?;
     }
@@ -276,6 +317,30 @@ protocol = \"rdp\"
         .unwrap();
         let old = load(&dir.file()).unwrap();
         assert_eq!(old.hosts()[0].rdp, crate::model::RdpOptions::default());
+    }
+
+    #[test]
+    fn settings_are_saved_and_loaded_and_default_when_missing() {
+        let dir = TempDir::new("settings");
+        let path = dir.0.join(SETTINGS_FILE_NAME);
+        assert_eq!(load_settings(&path).unwrap(), Settings::default());
+
+        let mut settings = Settings::default();
+        settings.reachability = false;
+        settings.theme = crate::settings::Theme::Light;
+        save_settings(&path, &settings).unwrap();
+        assert_eq!(load_settings(&path).unwrap(), settings);
+
+        fs::write(&path, "version = 7\n").unwrap();
+        assert!(matches!(
+            load_settings(&path),
+            Err(StoreError::UnsupportedVersion { found: 7, .. })
+        ));
+        fs::write(&path, "theme = \"viola\"\n").unwrap();
+        assert!(matches!(
+            load_settings(&path),
+            Err(StoreError::Parse { .. })
+        ));
     }
 
     #[test]

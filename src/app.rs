@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use crate::import::{self, ImportError, Plan};
+use crate::reachability::{Reach, Reachability, Target};
+use crate::settings::{Settings, Theme};
 
 use crate::model::{Catalog, Host, Id, Protocol, RdpOptions, SshOptions};
 use crate::secrets::{self, MemoryVault, Profile, Vault, WindowsVault};
@@ -211,6 +213,7 @@ pub enum Dialog {
     QuickProfile(QuickProfileForm),
     /// What an import will add, before it is confirmed.
     Import(Plan),
+    Settings(SettingsForm),
 }
 
 /// Something the user asked for while a frame was drawn.
@@ -244,6 +247,13 @@ pub enum Action {
     Import,
     /// Imports these files (dropped on the window).
     ImportFiles(Vec<PathBuf>),
+    /// Opens a connection typed in the search box, without saving it.
+    QuickConnect(Host),
+    ShowSettings,
+    /// The next tab to the right, after the last one the Dashboard (Ctrl+Tab).
+    NextTab,
+    /// The next tab to the left (Ctrl+Maiusc+Tab).
+    PreviousTab,
     DismissNotice,
     ConfirmDialog,
     CancelDialog,
@@ -284,6 +294,38 @@ pub struct HostConApp {
     import: Option<Receiver<Option<Result<Plan, ImportError>>>>,
     /// Wakes the interface when the import thread is done; set on the first frame.
     repaint: Option<egui::Context>,
+    pub settings: Settings,
+    /// Where the settings are saved; `None` in tests.
+    settings_path: Option<PathBuf>,
+    /// The theme last given to egui; `None` before the first frame.
+    theme_applied: Option<Theme>,
+    reachability: Reachability,
+    /// Hosts opened from the search box: they live only as long as their tab.
+    quick_hosts: Vec<Host>,
+    /// Id of the next of them, counted down from the top so it never meets a catalog id.
+    next_quick_id: Id,
+}
+
+/// The settings being edited.
+pub struct SettingsForm {
+    pub reachability: bool,
+    pub theme: Theme,
+    pub error: Option<String>,
+}
+
+/// What the reachability check looks at: every saved host, except RDP behind a gateway,
+/// which cannot be reached directly.
+fn reach_targets(catalog: &Catalog) -> Vec<Target> {
+    catalog
+        .hosts()
+        .iter()
+        .filter(|h| !(h.protocol == Protocol::Rdp && h.rdp.gateway.is_some()))
+        .map(|h| Target {
+            id: h.id,
+            address: h.address.clone(),
+            port: h.effective_port(),
+        })
+        .collect()
 }
 
 /// Type of the files offered by «Importa…».
@@ -293,14 +335,33 @@ impl HostConApp {
     /// Reads the saved connections. On failure starts empty, says why, and never writes:
     /// the file on disk is left untouched.
     pub fn load() -> Self {
-        match store::default_path().and_then(|path| store::load(&path).map(|c| (c, path))) {
-            Ok((catalog, path)) => Self::with_catalog(catalog, Some(path)).on_this_pc(),
+        let mut app =
+            match store::default_path().and_then(|path| store::load(&path).map(|c| (c, path))) {
+                Ok((catalog, path)) => Self::with_catalog(catalog, Some(path)).on_this_pc(),
+                Err(error) => {
+                    let mut app = Self::with_catalog(Catalog::default(), None).on_this_pc();
+                    app.error = Some(text::load_failed(&error.to_string()));
+                    app
+                }
+            };
+        // Settings that cannot be read give the defaults, and the file is left as it is
+        // until the user saves new ones.
+        match store::settings_path().and_then(|path| store::load_settings(&path).map(|s| (s, path)))
+        {
+            Ok((settings, path)) => app = app.with_settings(settings, Some(path)),
             Err(error) => {
-                let mut app = Self::with_catalog(Catalog::default(), None).on_this_pc();
-                app.error = Some(text::load_failed(&error.to_string()));
-                app
+                app = app.with_settings(Settings::default(), None);
+                app.error = Some(text::settings_load_failed(&error.to_string()));
             }
         }
+        app
+    }
+
+    /// Uses these settings; with a path, changes to them are saved there.
+    pub fn with_settings(mut self, settings: Settings, path: Option<PathBuf>) -> Self {
+        self.settings = settings;
+        self.settings_path = path;
+        self
     }
 
     /// The real credential store and real `mstsc`.
@@ -356,6 +417,17 @@ impl HostConApp {
             shortcuts_off: false,
             import: None,
             repaint: None,
+            // No checks over the network unless the settings ask for them (see `load`).
+            settings: {
+                let mut settings = Settings::default();
+                settings.reachability = false;
+                settings
+            },
+            settings_path: None,
+            theme_applied: None,
+            reachability: Reachability::default(),
+            quick_hosts: Vec::new(),
+            next_quick_id: Id::MAX,
         }
     }
 
@@ -377,20 +449,40 @@ impl HostConApp {
             }
             Action::OpenHost(id) => self.open_host(id),
             Action::OpenExternal(id) => {
-                if let Some(host) = self.catalog.host(id).cloned() {
-                    match host.protocol {
-                        Protocol::Rdp => self.open_rdp_external(host),
-                        Protocol::Ssh => self.open_ssh_external(host),
-                    }
+                if let Some(host) = self.find_host(id).cloned() {
+                    self.open_external(host);
                 }
             }
             Action::MoveOutside(index) => {
-                if let Some(tab) = self.tabs.get(index) {
-                    let host = tab.host;
+                // Taken before the tab closes: a host from the search box goes with its tab.
+                if let Some(host) = self
+                    .tabs
+                    .get(index)
+                    .and_then(|tab| self.find_host(tab.host))
+                    .cloned()
+                {
                     self.close_tab(index);
-                    self.apply(Action::OpenExternal(host));
+                    self.open_external(host);
                 }
             }
+            Action::QuickConnect(mut host) => {
+                host.id = self.next_quick_id;
+                self.next_quick_id -= 1;
+                let id = host.id;
+                self.quick_hosts.push(host);
+                self.open_host(id);
+                // Nothing opened in a tab (e.g. `mstsc` outside): nothing to keep.
+                self.forget_quick_hosts();
+            }
+            Action::ShowSettings => {
+                self.dialog = Some(Dialog::Settings(SettingsForm {
+                    reachability: self.settings.reachability,
+                    theme: self.settings.theme,
+                    error: None,
+                }));
+            }
+            Action::NextTab => self.step_tab(true),
+            Action::PreviousTab => self.step_tab(false),
             Action::Reconnect(index) => self.reconnect(index),
             Action::FullScreen(index) => {
                 if let Some(session) = self.tabs.get_mut(index).and_then(|t| t.session.as_mut()) {
@@ -508,12 +600,56 @@ impl HostConApp {
     }
 
     fn open_host(&mut self, id: Id) {
-        let Some(host) = self.catalog.host(id).cloned() else {
+        let Some(host) = self.find_host(id).cloned() else {
             return;
         };
         match host.protocol {
             Protocol::Rdp => self.open_rdp_tab(host),
             Protocol::Ssh => self.open_ssh_tab(host),
+        }
+    }
+
+    /// RDP in `mstsc`, SSH in Windows Terminal.
+    fn open_external(&mut self, host: Host) {
+        match host.protocol {
+            Protocol::Rdp => self.open_rdp_external(host),
+            Protocol::Ssh => self.open_ssh_external(host),
+        }
+    }
+
+    /// A saved host, or one opened from the search box.
+    pub fn find_host(&self, id: Id) -> Option<&Host> {
+        self.catalog
+            .host(id)
+            .or_else(|| self.quick_hosts.iter().find(|h| h.id == id))
+    }
+
+    /// Hosts from the search box whose tab is gone.
+    fn forget_quick_hosts(&mut self) {
+        let tabs = &self.tabs;
+        self.quick_hosts
+            .retain(|host| tabs.iter().any(|tab| tab.host == host.id));
+    }
+
+    /// Ctrl+Tab and Ctrl+Maiusc+Tab: the Dashboard, then each tab in turn, and round again.
+    fn step_tab(&mut self, forward: bool) {
+        // Position 0 is the Dashboard, tab `i` is position `i + 1`.
+        let count = self.tabs.len() + 1;
+        let now = self.active.map_or(0, |index| index + 1);
+        let next = if forward {
+            (now + 1) % count
+        } else {
+            (now + count - 1) % count
+        };
+        self.active = next.checked_sub(1);
+    }
+
+    /// How the host answered the last check; `None` when it was not checked (or checks are off).
+    pub fn reach(&self, id: Id) -> Option<Reach> {
+        if self.settings.reachability {
+            self.reachability.status(id)
+        } else {
+            None
         }
     }
 
@@ -581,7 +717,7 @@ impl HostConApp {
         let Some(host) = self
             .tabs
             .get(index)
-            .and_then(|tab| self.catalog.host(tab.host))
+            .and_then(|tab| self.find_host(tab.host))
             .cloned()
         else {
             return;
@@ -804,11 +940,12 @@ impl HostConApp {
             Some(active) if active > index => Some(active - 1),
             other => other,
         };
+        self.forget_quick_hosts();
     }
 
     fn close_tabs_of_missing_hosts(&mut self) {
         for index in (0..self.tabs.len()).rev() {
-            if self.catalog.host(self.tabs[index].host).is_none() {
+            if self.find_host(self.tabs[index].host).is_none() {
                 self.close_tab(index);
             }
         }
@@ -940,6 +1077,27 @@ impl HostConApp {
                 self.dialog = Some(Dialog::Profiles);
             }
             Dialog::Import(plan) => self.confirm_import(plan),
+            Dialog::Settings(mut form) => {
+                let mut settings = self.settings.clone();
+                settings.reachability = form.reachability;
+                settings.theme = form.theme;
+                let saved = match &self.settings_path {
+                    Some(path) => store::save_settings(path, &settings),
+                    None => Ok(()),
+                };
+                match saved {
+                    Ok(()) => {
+                        if !settings.reachability {
+                            self.reachability.stop();
+                        }
+                        self.settings = settings;
+                    }
+                    Err(error) => {
+                        form.error = Some(text::settings_save_failed(&error.to_string()));
+                        self.dialog = Some(Dialog::Settings(form));
+                    }
+                }
+            }
         }
     }
 
@@ -1082,6 +1240,36 @@ impl HostConApp {
         }
         self.place_sessions(&ctx);
         self.terminal_shortcuts(&ctx);
+        self.apply_theme(&ctx);
+        self.check_reachability(&ctx);
+    }
+
+    fn apply_theme(&mut self, ctx: &egui::Context) {
+        if self.theme_applied == Some(self.settings.theme) {
+            return;
+        }
+        self.theme_applied = Some(self.settings.theme);
+        ctx.set_theme(match self.settings.theme {
+            Theme::System => egui::ThemePreference::System,
+            Theme::Dark => egui::ThemePreference::Dark,
+            Theme::Light => egui::ThemePreference::Light,
+        });
+    }
+
+    /// While the Dashboard is in front and the setting is on, checks the hosts now and then;
+    /// otherwise nothing runs and nothing is sent.
+    fn check_reachability(&mut self, ctx: &egui::Context) {
+        if !self.settings.reachability || self.active.is_some() {
+            return;
+        }
+        let catalog = &self.catalog;
+        let waker = ctx.clone();
+        let wait = self.reachability.tick(
+            Instant::now(),
+            || reach_targets(catalog),
+            std::sync::Arc::new(move || waker.request_repaint()),
+        );
+        ctx.request_repaint_after(wait);
     }
 
     /// Whether the keyboard goes to a terminal: its tab is in front and no dialog is open.
@@ -1117,6 +1305,7 @@ impl HostConApp {
 mod tests {
     use super::*;
     use crate::session::Job;
+    use crate::view;
     use std::sync::{Arc, Mutex};
 
     fn app() -> HostConApp {
@@ -1831,6 +2020,115 @@ mod tests {
                 .as_deref()
                 .unwrap()
                 .starts_with("Importazione non riuscita")
+        );
+    }
+
+    #[test]
+    fn a_quick_connection_opens_a_tab_and_is_never_saved() {
+        let recorder = Recorder::default();
+        let mut app = app().with_launcher(Box::new(recorder.clone()));
+        let saved = add_host(&mut app, "srv", "h");
+
+        let host = view::quick_connect("ssh root@web.lab.test:2222").unwrap();
+        app.apply(Action::QuickConnect(host));
+        let job = recorded_ssh(&recorder);
+        assert_eq!(
+            (
+                job.host.address.as_str(),
+                job.host.port,
+                job.user.as_deref()
+            ),
+            ("web.lab.test", Some(2222), Some("root"))
+        );
+        // No profile: `ssh` asks for the password itself.
+        assert_eq!(job.password_profile, None);
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs[0].title, "ssh root@web.lab.test:2222");
+        assert_eq!(app.catalog.hosts().len(), 1);
+        assert_ne!(app.tabs[0].host, saved);
+
+        // «Apri in finestra esterna» still knows the host, then it is gone with its tab.
+        app.apply(Action::MoveOutside(0));
+        assert_eq!(recorded_ssh(&recorder).host.address, "web.lab.test");
+        assert!(app.tabs.is_empty() && app.quick_hosts.is_empty());
+
+        // Two at once get different ids; closing one keeps the other.
+        for text in ["rdp 10.0.0.5", "rdp 10.0.0.6"] {
+            app.apply(Action::QuickConnect(view::quick_connect(text).unwrap()));
+        }
+        assert_eq!(app.tabs.len(), 2);
+        assert_ne!(app.tabs[0].host, app.tabs[1].host);
+        app.apply(Action::CloseTab(0));
+        assert_eq!(app.quick_hosts.len(), 1);
+        app.apply(Action::Reconnect(0));
+        assert_eq!(app.tabs.len(), 1);
+    }
+
+    #[test]
+    fn ctrl_tab_goes_round_the_dashboard_and_the_tabs() {
+        let mut app = app();
+        app.apply(Action::NextTab);
+        assert_eq!(app.active, None);
+        for name in ["a", "b"] {
+            let id = add_host(&mut app, name, name);
+            open_in_tab(&mut app, id);
+        }
+        app.apply(Action::ShowDashboard);
+        app.apply(Action::NextTab);
+        assert_eq!(app.active, Some(0));
+        app.apply(Action::NextTab);
+        assert_eq!(app.active, Some(1));
+        app.apply(Action::NextTab);
+        assert_eq!(app.active, None);
+        app.apply(Action::PreviousTab);
+        assert_eq!(app.active, Some(1));
+    }
+
+    #[test]
+    fn settings_are_changed_saved_and_turn_the_checks_off() {
+        let dir = std::env::temp_dir().join(format!("hostcon-app-settings-{}", std::process::id()));
+        let path = dir.join("settings.toml");
+        let mut app = app().with_settings(Settings::default(), Some(path.clone()));
+        assert!(app.settings.reachability);
+        app.reachability = Reachability::new(Duration::from_secs(60), Duration::from_secs(2));
+
+        app.apply(Action::ShowSettings);
+        let Some(Dialog::Settings(form)) = &mut app.dialog else {
+            panic!("no settings dialog");
+        };
+        form.reachability = false;
+        form.theme = Theme::Dark;
+        app.apply(Action::ConfirmDialog);
+        assert!(app.dialog.is_none());
+        assert!(!app.settings.reachability);
+        assert_eq!(store::load_settings(&path).unwrap(), app.settings);
+
+        // Cancelling changes nothing.
+        app.apply(Action::ShowSettings);
+        if let Some(Dialog::Settings(form)) = &mut app.dialog {
+            form.theme = Theme::Light;
+        }
+        app.apply(Action::CancelDialog);
+        assert_eq!(app.settings.theme, Theme::Dark);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hosts_behind_a_gateway_are_not_checked() {
+        let mut catalog = Catalog::default();
+        let mut gateway = Host::new("gw", "10.0.0.5", Protocol::Rdp);
+        gateway.rdp.gateway = Some("gw.lab.test".into());
+        catalog.add_host(gateway).unwrap();
+        let mut ssh = Host::new("nas", "nas.lab.test", Protocol::Ssh);
+        ssh.port = Some(2222);
+        let nas = catalog.add_host(ssh).unwrap();
+        assert_eq!(
+            reach_targets(&catalog),
+            [Target {
+                id: nas,
+                address: "nas.lab.test".into(),
+                port: 2222
+            }]
         );
     }
 }
