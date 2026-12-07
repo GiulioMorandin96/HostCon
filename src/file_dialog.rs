@@ -4,26 +4,47 @@
 //! This module declares `unsafe`: it calls the Win32 common dialog.
 #![allow(unsafe_code)]
 
+#[cfg(windows)]
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
 use windows::Win32::Foundation::HWND;
+#[cfg(windows)]
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+#[cfg(windows)]
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR,
     OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
+#[cfg(windows)]
 use windows::core::{PCWSTR, PWSTR};
 
 /// Room for the chosen names (directory, then each file name, separated by NUL).
+#[cfg(windows)]
 const BUFFER: usize = 32 * 1024;
 
+/// No dialog on macOS yet (Issue #59): nothing is chosen. Dragging the files onto the window
+/// imports them all the same.
+#[cfg(not(windows))]
+pub fn pick_files(
+    _owner: Option<isize>,
+    _title: &str,
+    _filter: &str,
+    _patterns: &str,
+    _start: Option<&Path>,
+) -> Vec<PathBuf> {
+    Vec::new()
+}
+
+#[cfg(windows)]
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// The files chosen, or none when the user cancelled. `filter` is the label of the file type
 /// list and `patterns` its patterns, e.g. `*.xml;*.rdp`.
+#[cfg(windows)]
 pub fn pick_files(
     owner: Option<isize>,
     title: &str,
@@ -66,6 +87,7 @@ pub fn pick_files(
 }
 
 /// One full path, or a directory followed by file names, each ended by NUL, then a final NUL.
+#[cfg(windows)]
 fn names(buffer: &[u16]) -> Vec<PathBuf> {
     let parts: Vec<String> = buffer
         .split(|c| *c == 0)
@@ -79,7 +101,7 @@ fn names(buffer: &[u16]) -> Vec<PathBuf> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

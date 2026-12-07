@@ -388,6 +388,9 @@ pub fn secrets_error(error: &SecretsError) -> String {
         SecretsError::Store(code) => {
             format!("L'archivio credenziali di Windows ha risposto con l'errore {code:#010x}.")
         }
+        SecretsError::Unavailable => {
+            "Su questo sistema HostCon non può ancora salvare le credenziali.".to_owned()
+        }
     }
 }
 
@@ -445,6 +448,7 @@ pub fn session_failed(host: &str, error: &SessionError) -> String {
             format!("il controllo Desktop remoto non si è avviato ({error}).")
         }
         SessionError::Browser(error) => format!("impossibile aprire il browser ({error})."),
+        SessionError::NotHere => "su macOS non è ancora disponibile.".to_owned(),
     };
     format!("{host}: {reason}")
 }

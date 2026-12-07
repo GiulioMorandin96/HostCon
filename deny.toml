@@ -1,7 +1,7 @@
 # License and advisory policy. See CLAUDE.md, "Licenze".
 
 [graph]
-targets = ["x86_64-pc-windows-msvc"]
+targets = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
 
 [licenses]
 allow = [

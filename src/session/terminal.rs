@@ -1,5 +1,5 @@
-//! A terminal in a tab: a program (`ssh.exe`, or any console program) in a Windows
-//! pseudo-console (ConPTY), its output parsed into a screen grid by `alacritty_terminal`.
+//! A terminal in a tab: a program (`ssh`, or any console program) in a pseudo-terminal (on
+//! Windows ConPTY, on macOS a Unix pty), its output parsed into a screen grid by `alacritty_terminal`.
 //! A thread of ours moves bytes between the program and the grid and wakes the interface only
 //! when something changed; when the program ends it keeps reading until the output stops, so
 //! the last lines (an SSH error, «Connection closed») are not lost. Drawing and keys are not
@@ -180,6 +180,7 @@ impl Terminal {
             working_directory: None,
             drain_on_exit: false,
             env: job.env.iter().cloned().collect::<HashMap<_, _>>(),
+            #[cfg(windows)]
             escape_args: true,
         };
         let pty = tty::new(&options, size.window(), 0)?;
@@ -419,6 +420,7 @@ impl Pump {
 
 /// The character a key gives with AltGr in the active keyboard layout (`@` for AltGr+ò on the
 /// Italian keyboard). egui drops that text because Windows reports AltGr as Ctrl+Alt.
+#[cfg(windows)]
 pub fn altgr_text(physical: Key, shift: bool) -> Option<String> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetKeyboardLayout, MAPVK_VSC_TO_VK_EX, MapVirtualKeyExW, ToUnicodeEx, VK_CONTROL,
@@ -445,7 +447,14 @@ pub fn altgr_text(physical: Key, shift: bool) -> Option<String> {
     text.chars().all(|c| !c.is_control()).then_some(text)
 }
 
+/// On macOS egui already gives the text of Option combinations: nothing to look up.
+#[cfg(not(windows))]
+pub fn altgr_text(_physical: Key, _shift: bool) -> Option<String> {
+    None
+}
+
 /// Scan code (set 1) of the key at this position of a US keyboard, as egui names it.
+#[cfg(windows)]
 fn scancode(key: Key) -> Option<u32> {
     use Key::*;
     let rows: [(&[Key], u32); 4] = [
@@ -532,13 +541,19 @@ mod tests {
     /// before exiting, ends up on the screen, and its exit code is known.
     #[test]
     fn a_program_runs_in_the_pseudo_console_and_its_last_lines_are_kept() {
-        let cmd = std::env::var_os("ComSpec").map_or_else(|| "cmd.exe".into(), PathBuf::from);
+        #[cfg(windows)]
+        let (program, script) = (
+            std::env::var_os("ComSpec").map_or_else(|| "cmd.exe".into(), PathBuf::from),
+            ["/c", "echo uno& echo %HOSTCON_TEST%& echo fine& exit 3"],
+        );
+        #[cfg(not(windows))]
+        let (program, script) = (
+            PathBuf::from("/bin/sh"),
+            ["-c", "echo uno; echo $HOSTCON_TEST; echo fine; exit 3"],
+        );
         let job = TerminalJob {
-            program: cmd,
-            args: vec![
-                "/c".into(),
-                "echo uno& echo %HOSTCON_TEST%& echo fine& exit 3".into(),
-            ],
+            program,
+            args: script.map(String::from).to_vec(),
             env: vec![("HOSTCON_TEST".into(), "due".into())],
         };
         let terminal = Terminal::start(&job, GridSize::DEFAULT, None).unwrap();
@@ -554,6 +569,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn letter_keys_have_their_us_scancodes() {
         assert_eq!(scancode(Key::Q), Some(0x10));
         assert_eq!(scancode(Key::Semicolon), Some(0x27));

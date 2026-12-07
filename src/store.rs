@@ -1,5 +1,5 @@
 //! Reads and writes the catalog as `connections.toml` and the app's settings as
-//! `settings.toml`, in `%APPDATA%\HostCon`.
+//! `settings.toml`, in `%APPDATA%\HostCon` (on macOS in `~/Library/Application Support/HostCon`).
 //! Writes are atomic (temporary file + rename) and keep the previous file as `.bak`.
 //! Also keeps the previews of the remote desktops, in `%LOCALAPPDATA%\HostCon\previews`:
 //! pictures that can be thrown away, so no `.bak` for them.
@@ -22,7 +22,7 @@ const PREVIEWS_FOLDER: &str = "previews";
 
 #[derive(Debug, Error)]
 pub enum StoreError {
-    #[error("the APPDATA folder is not defined")]
+    #[error("the folder for the data of the user (APPDATA, or HOME on macOS) is not defined")]
     NoAppData,
     #[error("the LOCALAPPDATA folder is not defined")]
     NoLocalAppData,
@@ -47,16 +47,18 @@ pub enum StoreError {
     Serialize(#[from] toml::ser::Error),
 }
 
-/// `%APPDATA%\HostCon\connections.toml`.
+/// `%APPDATA%\HostCon\connections.toml` (on macOS, see `app_folder`).
 pub fn default_path() -> Result<PathBuf, StoreError> {
     app_folder().map(|folder| folder.join(FILE_NAME))
 }
 
-/// `%APPDATA%\HostCon\settings.toml`.
+/// `%APPDATA%\HostCon\settings.toml` (on macOS, see `app_folder`).
 pub fn settings_path() -> Result<PathBuf, StoreError> {
     app_folder().map(|folder| folder.join(SETTINGS_FILE_NAME))
 }
 
+/// `%APPDATA%\HostCon`.
+#[cfg(windows)]
 fn app_folder() -> Result<PathBuf, StoreError> {
     let appdata = std::env::var_os("APPDATA")
         .filter(|v| !v.is_empty())
@@ -64,12 +66,40 @@ fn app_folder() -> Result<PathBuf, StoreError> {
     Ok(PathBuf::from(appdata).join(APP_FOLDER))
 }
 
+/// `~/Library/Application Support/HostCon`, where macOS apps keep their data.
+#[cfg(not(windows))]
+fn app_folder() -> Result<PathBuf, StoreError> {
+    Ok(home()?
+        .join("Library")
+        .join("Application Support")
+        .join(APP_FOLDER))
+}
+
 /// `%LOCALAPPDATA%\HostCon\previews`: local to this PC, like a cache.
+#[cfg(windows)]
 pub fn previews_folder() -> Result<PathBuf, StoreError> {
     let local = std::env::var_os("LOCALAPPDATA")
         .filter(|v| !v.is_empty())
         .ok_or(StoreError::NoLocalAppData)?;
     Ok(PathBuf::from(local).join(APP_FOLDER).join(PREVIEWS_FOLDER))
+}
+
+/// `~/Library/Caches/HostCon/previews`: a cache macOS may empty.
+#[cfg(not(windows))]
+pub fn previews_folder() -> Result<PathBuf, StoreError> {
+    Ok(home()?
+        .join("Library")
+        .join("Caches")
+        .join(APP_FOLDER)
+        .join(PREVIEWS_FOLDER))
+}
+
+#[cfg(not(windows))]
+fn home() -> Result<PathBuf, StoreError> {
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .ok_or(StoreError::NoAppData)
 }
 
 /// Saves the preview of a host, replacing the one it had.
