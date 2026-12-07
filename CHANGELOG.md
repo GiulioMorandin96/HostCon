@@ -10,6 +10,7 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 - Mac: i profili di credenziali (utente e password) stanno nel Portachiavi del Mac, come su Windows stanno nell'archivio credenziali. Si creano, cambiano e cancellano da «Credenziali», e l'importazione da mRemoteNG li salva lì (#57).
 - Mac: SSH funziona come su Windows, con il client SSH di macOS. Il doppio clic apre il terminale nella scheda; «Apri in finestra esterna» apre una finestra del Terminale. Con un profilo la password la dà HostCon dal Portachiavi; la domanda su una chiave host nuova compare in una finestra Sì/No (di serie «No»). Telnet funziona se è installato un client (per esempio con Homebrew), altrimenti HostCon dice come averlo (#58).
 - Mac: le connessioni RDP si aprono in «Windows App» di Microsoft (gratis dal Mac App Store), con indirizzo, porta, gateway e utente del profilo; la password la chiede e la ricorda Windows App, HostCon non la passa. VNC si apre in «Condivisione schermo» di macOS, o nel programma indicato nelle Impostazioni. «Importa…» apre la finestra «Apri» del Mac (#59).
+- HostCon per Mac (Apple Silicon, macOS 13 o successivo): tra i file del rilascio c'è `HostCon-<versione>-macOS.dmg`. Si apre e si trascina HostCon in «Applicazioni». HostCon non è notarizzato da Apple: la prima volta macOS non lo apre; si va in «Impostazioni di Sistema» › «Privacy e sicurezza» e si sceglie «Apri comunque» accanto a HostCon. Lo stesso è scritto in «Primo avvio.txt», dentro la `.dmg` (#60).
 
 ## 0.1.1 — 2026-12-07
 

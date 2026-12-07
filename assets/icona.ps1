@@ -1,6 +1,6 @@
 # Draws the HostCon icon: a blue rounded square with a white H, its two posts (the hosts)
 # joined by a teal link. Writes hostcon.ico (PNG entries, 16 to 256 px) and icon-64.rgba
-# (raw RGBA for the window icon). Run again only to change the icon:
+# (raw RGBA for the window icon), and icon-1024.png for macOS. Run again only to change the icon:
 #   powershell -File assets/icona.ps1 -Out assets
 param([string]$Out)
 Add-Type -AssemblyName System.Drawing
@@ -80,3 +80,14 @@ for ($i = 0; $i -lt $sizes.Count; $i++) {
 foreach ($p in $pngs) { $bw.Write($p) }
 $bw.Close()
 Get-ChildItem $Out | Select-Object Name, Length
+
+# macOS: the app icon is 1024×1024 with the square drawn at 824 px in the middle, as Apple's
+# icons are; packaging/macos turns it into HostCon.icns with sips and iconutil.
+$mac = New-Object System.Drawing.Bitmap 1024, 1024, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+$g = [System.Drawing.Graphics]::FromImage($mac)
+$g.Clear([System.Drawing.Color]::Transparent)
+$inner = New-Icon 824
+$g.DrawImage($inner, 100, 100, 824, 824)
+$g.Dispose(); $inner.Dispose()
+$mac.Save((Join-Path $Out "icon-1024.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+$mac.Dispose()

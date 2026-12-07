@@ -1,0 +1,12 @@
+HostCon per Mac — primo avvio
+
+1. Trascina HostCon nella cartella Applicazioni.
+2. HostCon non è notarizzato da Apple. La prima volta che lo apri, macOS dice che non può
+   verificarne lo sviluppatore e non lo apre. Allora:
+   Impostazioni di Sistema › Privacy e sicurezza › in fondo, accanto a «HostCon», «Apri comunque».
+   Conferma con la password del Mac. Dalla volta dopo si apre normalmente.
+   In alternativa, da Terminale:  xattr -dr com.apple.quarantine /Applications/HostCon.app
+3. Per le connessioni RDP serve «Windows App» di Microsoft, gratis dal Mac App Store.
+
+Connessioni e impostazioni: ~/Library/Application Support/HostCon
+Password: nel Portachiavi del Mac (voci «HostCon/profilo/…»).

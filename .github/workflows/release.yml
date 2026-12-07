@@ -1,8 +1,9 @@
 name: Release
 
-# A tag vX.Y.Z builds HostCon, the installer and the portable zip, and publishes them as a
-# GitHub release with the CHANGELOG.md section of that version. A pull request that touches
-# the packaging builds the same files, as a check, and publishes nothing.
+# A tag vX.Y.Z builds HostCon, the installer and the portable zip for Windows and the dmg for
+# macOS, and publishes them as a GitHub release with the CHANGELOG.md section of that version.
+# A pull request that touches the packaging builds the same files, as a check, and publishes
+# nothing.
 on:
   push:
     tags: ["v*"]
@@ -21,8 +22,46 @@ env:
   NSIS_SHA256: db9a1038bbc0e53fef24f423fd609979bd578e942f1be1198db186d1c42652a3
 
 jobs:
+  # HostCon.app in a .dmg for Apple Silicon (ADR-0009). The Windows job below waits for it and
+  # publishes it with the rest.
+  macos:
+    name: dmg
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Version
+        run: |
+          cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          if [ "${{ github.ref_type }}" = "tag" ] && [ "${GITHUB_REF_NAME#v}" != "$cargo_version" ]; then
+            echo "Tag ${GITHUB_REF_NAME#v}, Cargo.toml $cargo_version"; exit 1
+          fi
+          echo "VERSION=$cargo_version" >> "$GITHUB_ENV"
+      - run: cargo build --release
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
+      - run: packaging/macos/build-dmg.sh "$VERSION" target/release/hostcon dist
+      - name: The app in the dmg starts
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/hostcon "dist/HostCon-$VERSION-macOS.dmg"
+          codesign --verify --strict /tmp/hostcon/HostCon.app
+          test "$(defaults read /tmp/hostcon/HostCon.app/Contents/Info.plist CFBundleShortVersionString)" = "$VERSION"
+          /tmp/hostcon/HostCon.app/Contents/MacOS/hostcon &
+          pid=$!
+          sleep 10
+          kill -0 "$pid"
+          kill "$pid"
+          wait "$pid" || true
+          hdiutil detach -force /tmp/hostcon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HostCon-macOS
+          path: dist/
+
   release:
     name: installer
+    needs: macos
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,10 +86,15 @@ jobs:
           if ($hash -ne $env:NSIS_SHA256) { throw "NSIS: unexpected SHA-256 $hash" }
           Start-Process $setup -ArgumentList "/S", "/D=$env:RUNNER_TEMP\nsis" -Wait
           "$env:RUNNER_TEMP\nsis" >> $env:GITHUB_PATH
+      # The macOS dmg goes in the same folder, so that SHA256SUMS and the release have it too.
+      - uses: actions/download-artifact@v4
+        with:
+          name: HostCon-macOS
+          path: dist
       - name: Installer and portable zip
         shell: pwsh
         run: |
-          New-Item -ItemType Directory dist | Out-Null
+          New-Item -ItemType Directory -Force dist | Out-Null
           makensis /V2 "/DVERSION=$env:VERSION" "/DEXE=$PWD\target\release\hostcon.exe" "/DOUT=$PWD\dist" packaging\windows\hostcon.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
           Compress-Archive target\release\hostcon.exe "dist\HostCon-$env:VERSION-portabile.zip"

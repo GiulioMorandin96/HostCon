@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- HostCon.app for macOS (ADR-0009). @VERSION@ is filled in by build-dmg.sh. -->
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>HostCon</string>
+    <key>CFBundleDisplayName</key>
+    <string>HostCon</string>
+    <key>CFBundleIdentifier</key>
+    <string>io.github.giuliomorandin96.hostcon</string>
+    <key>CFBundleExecutable</key>
+    <string>hostcon</string>
+    <key>CFBundleIconFile</key>
+    <string>HostCon</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@VERSION@</string>
+    <key>CFBundleVersion</key>
+    <string>@VERSION@</string>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>it</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
