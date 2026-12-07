@@ -20,7 +20,8 @@ use crate::terminal_view::{self, Keyboard};
 use crate::text;
 use crate::view::{self, Filter};
 
-const CARD_SIZE: egui::Vec2 = vec2(236.0, 74.0);
+/// A 16:9 preview on top (133 points), the text below (74).
+const CARD_SIZE: egui::Vec2 = vec2(236.0, 207.0);
 const SIDE_WIDTH: f32 = 190.0;
 /// The dot of a host that answered.
 const REACH_UP: Color32 = Color32::from_rgb(0x3a, 0xb0, 0x5c);
@@ -291,7 +292,8 @@ fn dashboard(app: &mut HostConApp, root: &mut egui::Ui, actions: &mut Vec<Action
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                     for host in hosts {
-                        card(ui, &app.catalog, host, app.reach(host.id), actions);
+                        let preview = app.previews.get(&host.id);
+                        card(ui, &app.catalog, host, app.reach(host.id), preview, actions);
                     }
                 });
             });
@@ -355,13 +357,28 @@ fn side_list(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
     actions.extend(folder_actions);
 }
 
-/// One connection: protocol, name, address, and how it answered the last check (a dot at the
-/// bottom right). Double click connects, right click opens the menu.
+/// The part of a picture that fills a frame of another shape: the middle, cut on two sides.
+fn cover_uv(picture: f32, frame: f32) -> egui::Rect {
+    if !(picture > 0.0 && frame > 0.0) {
+        return egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    }
+    let (width, height) = if picture > frame {
+        (frame / picture, 1.0)
+    } else {
+        (1.0, picture / frame)
+    };
+    egui::Rect::from_center_size(egui::pos2(0.5, 0.5), vec2(width, height))
+}
+
+/// One connection: the preview of its remote desktop, protocol, name, address, and how it
+/// answered the last check (a dot at the bottom right). Double click connects, right click
+/// opens the menu.
 fn card(
     ui: &mut egui::Ui,
     catalog: &Catalog,
     host: &Host,
     reach: Option<Reach>,
+    preview: Option<&egui::TextureHandle>,
     actions: &mut Vec<Action>,
 ) {
     let (rect, mut response) = ui.allocate_exact_size(CARD_SIZE, Sense::click());
@@ -380,6 +397,36 @@ fn card(
     );
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, host.name.as_str()));
+    // The remote desktop as last seen, or an empty frame with the protocol: all cards alike.
+    let (picture, text_rect) =
+        rect.split_top_bottom_at_y(rect.top() + (CARD_SIZE.x * 9.0 / 16.0).round());
+    let picture = picture.shrink(1.0);
+    let top = CornerRadius {
+        nw: 5,
+        ne: 5,
+        sw: 0,
+        se: 0,
+    };
+    match preview {
+        Some(texture) => {
+            egui::Image::new(texture)
+                .uv(cover_uv(texture.aspect_ratio(), picture.aspect_ratio()))
+                .corner_radius(top)
+                .paint_at(ui, picture);
+        }
+        None => {
+            ui.painter()
+                .rect_filled(picture, top, ui.visuals().extreme_bg_color);
+            ui.painter().text(
+                picture.center(),
+                egui::Align2::CENTER_CENTER,
+                text::protocol(host.protocol),
+                egui::FontId::proportional(13.0),
+                ui.visuals().weak_text_color(),
+            );
+        }
+    }
+    let rect = text_rect;
     if host.favorite {
         ui.painter().circle_filled(
             rect.right_top() + vec2(-12.0, 12.0),
@@ -570,6 +617,9 @@ fn settings_form(ui: &mut egui::Ui, form: &mut SettingsForm) {
     ui.add_space(6.0);
     ui.checkbox(&mut form.reachability, text::SETTING_REACHABILITY);
     ui.weak(text::SETTING_REACHABILITY_HINT);
+    ui.add_space(8.0);
+    ui.checkbox(&mut form.previews, text::SETTING_PREVIEWS);
+    ui.weak(text::SETTING_PREVIEWS_HINT);
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         let label = ui.label(text::SETTING_THEME);

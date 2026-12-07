@@ -3,6 +3,7 @@
 //! control is driven late-bound through `IDispatch`, so no type library or generated bindings
 //! are needed. Its events arrive through the `IMsTscAxEvents` connection point.
 //! The password goes straight to the control (`ClearTextPassword`), never to disk.
+//! It also takes the small picture of the remote desktop shown on the host's card.
 //! It does not handle keyboard accelerators, and it opens nothing outside the main window.
 //!
 //! This module declares `unsafe`: COM, the ATL container and window calls.
@@ -13,8 +14,12 @@ use std::sync::{Arc, Mutex};
 
 use windows::Win32::Foundation::{E_NOTIMPL, HMODULE, HWND};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC,
+    CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC, GetMonitorInfoW,
+    HALFTONE, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ReleaseDC, SRCCOPY,
+    SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt,
 };
+use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
 use windows::Win32::System::Com::{
     DISPATCH_FLAGS, DISPATCH_METHOD, DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT, DISPPARAMS,
     EXCEPINFO, IConnectionPoint, IConnectionPointContainer, IDispatch, IDispatch_Impl, ITypeInfo,
@@ -22,6 +27,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::WindowsAndMessaging::PW_RENDERFULLCONTENT;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
     ShowWindow, WINDOW_EX_STYLE, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
@@ -35,6 +41,7 @@ use super::RdpJob;
 use super::embedded::{
     DesktopSize, EmbeddedSession, PixelRect, RdpEvent, desktop_size, device_scale,
 };
+use crate::preview::{self, Thumbnail};
 
 const LOCALE_USER_DEFAULT: u32 = 0x0400;
 const DISPID_PROPERTYPUT: i32 = -3;
@@ -352,6 +359,105 @@ impl EmbeddedSession for RdpControl {
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| format!("codice {reason}, {extended}"))
     }
+
+    /// The window as drawn, shrunk with GDI. Read from the window itself, never from the
+    /// screen: another program over HostCon never ends up in the picture. When the window
+    /// gives back nothing (a control drawing with DirectX), it is asked to draw itself again.
+    /// On Windows 11 reading the window is enough; [DA VERIFICARE] whether Windows 10, or a
+    /// server drawing with the GPU, needs the second way.
+    fn snapshot(&self) -> Option<Thumbnail> {
+        let rect = self.placed?;
+        let (width, height) = preview::fit(rect.width as u32, rect.height as u32);
+        if width == 0 {
+            return None;
+        }
+        let source = (rect.width, rect.height);
+        capture(self.hwnd, source, (width, height), false)
+            .or_else(|| capture(self.hwnd, source, (width, height), true))
+    }
+}
+
+/// Copies the client area of `hwnd` (`source` pixels) into a `size` picture. With `print`
+/// the window draws itself into a bitmap (`PrintWindow`), otherwise its device context is read.
+fn capture(hwnd: HWND, source: (i32, i32), size: (u32, u32), print: bool) -> Option<Thumbnail> {
+    let (width, height) = (size.0 as i32, size.1 as i32);
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            // Negative: rows from the top.
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bgra = None;
+    // SAFETY: `hwnd` is the live child window of the caller. Every DC and bitmap made here is
+    // selected out and released before returning; `bits` points into the DIB section, which
+    // holds `width * height * 4` bytes and lives until `DeleteObject(picture)`, after the copy.
+    unsafe {
+        let window = GetDC(Some(hwnd));
+        if window.is_invalid() {
+            return None;
+        }
+        let small = CreateCompatibleDC(Some(window));
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let picture = CreateDIBSection(Some(small), &info, DIB_RGB_COLORS, &mut bits, None, 0);
+        // With `print`, the full-size copy the window draws itself into.
+        let full = print.then(|| {
+            let dc = CreateCompatibleDC(Some(window));
+            let bitmap = CreateCompatibleBitmap(window, source.0, source.1);
+            let old = SelectObject(dc, bitmap.into());
+            let drawn = PrintWindow(hwnd, dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool();
+            (dc, bitmap, old, drawn)
+        });
+        if let Ok(picture) = picture
+            && !bits.is_null()
+        {
+            let old = SelectObject(small, picture.into());
+            let from = match full {
+                Some((dc, _, _, true)) => Some(dc),
+                Some(_) => None,
+                None => Some(window),
+            };
+            if let Some(from) = from {
+                SetStretchBltMode(small, HALFTONE);
+                let _ = SetBrushOrgEx(small, 0, 0, None);
+                let copied = StretchBlt(
+                    small,
+                    0,
+                    0,
+                    width,
+                    height,
+                    Some(from),
+                    0,
+                    0,
+                    source.0,
+                    source.1,
+                    SRCCOPY,
+                )
+                .as_bool();
+                let _ = GdiFlush();
+                if copied {
+                    let len = (width * height * 4) as usize;
+                    bgra = Some(std::slice::from_raw_parts(bits as *const u8, len).to_vec());
+                }
+            }
+            SelectObject(small, old);
+            let _ = DeleteObject(picture.into());
+        }
+        if let Some((dc, bitmap, old, _)) = full {
+            SelectObject(dc, old);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(dc);
+        }
+        let _ = DeleteDC(small);
+        ReleaseDC(Some(hwnd), window);
+    }
+    Thumbnail::from_bgra(size.0, size.1, &bgra?)
 }
 
 impl Drop for RdpControl {

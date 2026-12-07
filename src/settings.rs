@@ -1,5 +1,5 @@
 //! The app's own settings, kept in `settings.toml` next to the connections: the reachability
-//! check, the theme and the VNC viewer. Pure data with defaults: reading and writing the file
+//! check, the theme, the previews of the remote desktops and the VNC viewer. Pure data with defaults: reading and writing the file
 //! is in `store`. No secrets here, as in `connections.toml`.
 
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,8 @@ pub struct Settings {
     /// Checks now and then whether each host answers on its port, to show a dot on its card.
     pub reachability: bool,
     pub theme: Theme,
+    /// Takes a picture of each remote desktop in a tab, to show it on its card.
+    pub previews: bool,
     /// The VNC viewer program; `None` looks for a known one where it is usually installed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vnc_viewer: Option<String>,
@@ -35,6 +37,7 @@ impl Default for Settings {
             version: SETTINGS_VERSION,
             reachability: true,
             theme: Theme::System,
+            previews: true,
             vnc_viewer: None,
         }
     }
@@ -64,7 +67,7 @@ mod tests {
         let text = toml::to_string_pretty(&Settings::default()).unwrap();
         assert_eq!(
             text,
-            "version = 1\nreachability = true\ntheme = \"system\"\n"
+            "version = 1\nreachability = true\ntheme = \"system\"\npreviews = true\n"
         );
     }
 }

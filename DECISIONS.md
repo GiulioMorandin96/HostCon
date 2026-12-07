@@ -108,3 +108,16 @@ Formato: contesto, decisione, conseguenze. Una decisione non si cancella: si sup
 - **Controllo aggiornamenti: no.** Sarebbe traffico di rete a riposo, contro la regola della leggerezza, e il repository è privato (senza credenziali l'app non vedrebbe i rilasci). Si aggiorna lanciando il nuovo installer, che mantiene cartella e dati.
 
 **Conseguenze.** La prova «pulita su un Windows 11 appena installato» la fa la CI (macchina nuova a ogni giro); sul PC di sviluppo si sono provate installazione, aggiornamento, HostCon aperto e disinstallazione. La scelta «Sì, togli anche i dati» non si prova in automatico sul PC di sviluppo, perché cancellerebbe i profili veri.
+
+## ADR-0008 — Anteprima del desktop remoto nelle schede (2026-12-07)
+
+**Contesto.** Issue #43: riconoscere a colpo d'occhio la macchina giusta, con un'immagine del suo desktop sulla scheda della Dashboard. Da decidere: come prendere l'immagine, in che formato e dove tenerla, quando scattarla, e cosa fare dei dati che può mostrare.
+
+**Decisione.**
+- **Solo RDP nella scheda.** L'immagine si legge dalla finestra del controllo RDP (`session::rdp_embedded`), ridotta con GDI (`StretchBlt` in modalità `HALFTONE`); se la finestra non dà nulla si chiede al controllo di ridisegnarsi (`PrintWindow` con `PW_RENDERFULLCONTENT`). Mai dallo schermo: un'altra finestra sopra HostCon non finisce nell'immagine. Un'immagine tutta di un colore (nero, schermo vuoto) non vale. Le sessioni in finestra esterna (`mstsc`, VNC, web) e i terminali non hanno anteprima.
+- **Quando.** 8 secondi dopo l'accesso, con la scheda davanti (fino a 3 tentativi se è ancora vuota); poi quando si lascia la scheda o la si chiude, se l'ultima ha più di 20 secondi. Niente timer a riposo: si scatta solo su questi momenti. Gli host aperti dalla ricerca non hanno scheda, quindi niente anteprima.
+- **Dove e in che formato.** `%LOCALAPPDATA%\HostCon\previews\<id host>.bmp`: dati locali di questo PC, che si possono buttare, quindi non in `%APPDATA%` accanto alle connessioni. BMP a 24 bit al più 320×200 (circa 190 KB): si scrive e si legge con poche righe (modulo `preview`), senza una libreria di immagini. Scrittura e lettura su un thread a parte; all'avvio si leggono solo quelle degli host RDP e si cancellano i file di host che non ci sono più, perché gli id si riusano.
+- **Riservatezza.** L'immagine può mostrare dati del PC remoto, ma non è una credenziale: resta su questo PC, fuori da `connections.toml`, dai log e dai backup dei file. Impostazione «Mostra l'anteprima delle sessioni» (`previews` in `settings.toml`, attiva di serie): spenta non ne scatta più e cancella la cartella. Eliminare un host, o cambiargli indirizzo o protocollo, cancella la sua.
+- **Scheda.** Diventa 236×207: l'immagine 16:9 in alto, tagliata al centro se il desktop ha un'altra forma; senza immagine un riquadro scuro con la sigla del protocollo, così le schede restano tutte uguali.
+
+**Conseguenze.** Le schede sono più alte: se ne vedono meno per schermata. Provato su Windows 11 con un server Windows: basta la lettura della finestra. [DA VERIFICARE] se su Windows 10, o con un server che disegna con la GPU, serve la seconda via; e se 8 secondi bastano a un server lento.

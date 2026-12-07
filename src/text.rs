@@ -249,6 +249,10 @@ pub const SETTING_REACHABILITY: &str = "Controlla se gli host rispondono";
 pub const SETTING_REACHABILITY_HINT: &str = "Ogni minuto, mentre si vede la Dashboard, prova ad \
      aprire la porta di ogni host (senza accedere) e mette un pallino sul riquadro: pieno se \
      risponde, vuoto se no. Spento, non parte nessun controllo.";
+pub const SETTING_PREVIEWS: &str = "Mostra l'anteprima delle sessioni";
+pub const SETTING_PREVIEWS_HINT: &str = "Qualche secondo dopo l'accesso, e quando si lascia la \
+     scheda, salva una piccola immagine del desktop remoto RDP e la mostra sul riquadro. Restano \
+     solo su questo PC. Spento, non ne scatta più e cancella quelle salvate.";
 pub const SETTING_THEME: &str = "Tema";
 pub const SETTING_VNC_VIEWER: &str = "Visualizzatore VNC";
 pub const SETTING_VNC_VIEWER_HINT: &str = "vuoto = cerca TightVNC, TigerVNC, RealVNC o UltraVNC";
