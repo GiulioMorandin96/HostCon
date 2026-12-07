@@ -64,6 +64,28 @@ pub struct Host {
     /// Only used by RDP hosts. Absent in the file when every option is the default.
     #[serde(default, skip_serializing_if = "RdpOptions::is_default")]
     pub rdp: RdpOptions,
+    /// Only used by SSH hosts. Absent in the file when empty.
+    #[serde(default, skip_serializing_if = "SshOptions::is_default")]
+    pub ssh: SshOptions,
+}
+
+/// SSH settings that `~/.ssh/config` cannot know per HostCon host. Everything else (agent,
+/// jumps, known hosts) stays with OpenSSH.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SshOptions {
+    /// Remote user; `None` takes the user of the credential profile, then OpenSSH's choice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// Private key file, e.g. `C:\Users\me\.ssh\id_ed25519`; `None` lets OpenSSH choose.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+impl SshOptions {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// The few RDP options worth choosing per host; everything else is left to `mstsc`.
@@ -106,6 +128,11 @@ impl RdpOptions {
     }
 }
 
+/// `None` for a missing or blank value, the trimmed text otherwise.
+fn trimmed(value: Option<String>) -> Option<String> {
+    value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -128,6 +155,7 @@ impl Host {
             favorite: false,
             notes: String::new(),
             rdp: RdpOptions::default(),
+            ssh: SshOptions::default(),
         }
     }
 
@@ -387,6 +415,8 @@ impl Catalog {
             .take()
             .map(|g| g.trim().to_owned())
             .filter(|g| !g.is_empty());
+        host.ssh.user = trimmed(host.ssh.user.take());
+        host.ssh.key = trimmed(host.ssh.key.take());
         self.require_folder(host.folder)
     }
 

@@ -6,17 +6,38 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use hostcon::app::HostConApp;
 use hostcon::model::{Catalog, Host, Protocol};
+use hostcon::session::{Job, Recorder};
 use hostcon::text;
 use hostcon::view::Filter;
 
 fn harness(catalog: Catalog) -> Harness<'static, HostConApp> {
-    let app = HostConApp::with_catalog(catalog, None);
+    harness_recording(catalog).0
+}
+
+/// A harness whose connections are recorded instead of opened.
+fn harness_recording(catalog: Catalog) -> (Harness<'static, HostConApp>, Recorder) {
+    let recorder = Recorder::default();
+    let app = HostConApp::with_catalog(catalog, None).with_launcher(Box::new(recorder.clone()));
     let mut harness = Harness::builder()
         .with_step_dt(0.05)
         .with_size(egui::vec2(1000.0, 640.0))
         .build_ui_state(|root, app: &mut HostConApp| app.frame(root), app);
     harness.run();
-    harness
+    (harness, recorder)
+}
+
+/// Names of the hosts opened so far, in order.
+fn opened(recorder: &Recorder) -> Vec<String> {
+    recorder
+        .jobs
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|job| match job {
+            Job::Rdp(job) => job.host.name.clone(),
+            Job::Ssh(job) => job.host.name.clone(),
+        })
+        .collect()
 }
 
 fn sample() -> Catalog {
@@ -116,8 +137,8 @@ fn a_folder_is_created_and_filters_the_cards() {
 }
 
 #[test]
-fn double_click_opens_a_tab_and_the_dashboard_tab_goes_back() {
-    let mut harness = harness(sample());
+fn double_click_opens_the_connection_in_its_own_window() {
+    let (mut harness, recorder) = harness_recording(sample());
     harness
         .get_by_role_and_label(Role::Button, "web-01")
         .click();
@@ -127,14 +148,10 @@ fn double_click_opens_a_tab_and_the_dashboard_tab_goes_back() {
         .click();
     harness.run();
 
-    let app = harness.state();
-    assert_eq!((app.tabs.len(), app.active), (1, Some(0)));
-    harness.get_by_label_contains("segnaposto");
-
-    harness.get_by_label(text::DASHBOARD).click();
-    harness.run();
+    assert_eq!(opened(&recorder), ["web-01"]);
+    // The Dashboard stays in front: the session has a window of its own.
     assert_eq!(harness.state().active, None);
-    assert_eq!(harness.state().tabs.len(), 1);
+    harness.get_by_role_and_label(Role::Button, "srv-dc01");
 }
 
 #[test]
@@ -162,7 +179,7 @@ fn right_click_menu_edits_and_deletes() {
 
 #[test]
 fn ctrl_k_searches_and_enter_opens_the_first_result() {
-    let mut harness = harness(sample());
+    let (mut harness, recorder) = harness_recording(sample());
     harness.key_press_modifiers(Modifiers::CTRL, Key::K);
     harness.run();
     harness.get_by_role(Role::TextInput).type_text("web");
@@ -176,9 +193,7 @@ fn ctrl_k_searches_and_enter_opens_the_first_result() {
 
     harness.key_press(Key::Enter);
     harness.run();
-    let app = harness.state();
-    assert_eq!(app.tabs.len(), 1);
-    assert_eq!(app.tabs[0].title, "web-01");
+    assert_eq!(opened(&recorder), ["web-01"]);
 }
 
 #[test]

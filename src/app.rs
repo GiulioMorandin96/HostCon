@@ -1,14 +1,15 @@
 //! Application state and the actions that change it.
 //! Drawing lives in `ui`: it reads this state and returns `Action`s, applied here.
-//! RDP hosts open in an external `mstsc` window; SSH tabs are still placeholders.
+//! Hosts open in external windows (`mstsc`, Windows Terminal); tabs wait for the embedded
+//! sessions.
 
 use std::path::PathBuf;
 
 use eframe::egui;
 
-use crate::model::{Catalog, Host, Id, Protocol, RdpOptions};
+use crate::model::{Catalog, Host, Id, Protocol, RdpOptions, SshOptions};
 use crate::secrets::{self, MemoryVault, Profile, Vault, WindowsVault};
-use crate::session::{ExternalLauncher, Launcher, Login, Notice, RdpJob, Recorder};
+use crate::session::{ExternalLauncher, Launcher, Login, Notice, RdpJob, Recorder, SshJob};
 use crate::view::Filter;
 use crate::{store, text, ui};
 
@@ -40,6 +41,9 @@ pub struct HostForm {
     /// Used only when the protocol is RDP; kept while switching protocol in the form.
     pub rdp: RdpOptions,
     pub gateway: String,
+    /// Used only when the protocol is SSH.
+    pub ssh_user: String,
+    pub ssh_key: String,
     pub error: Option<String>,
 }
 
@@ -61,6 +65,8 @@ impl HostForm {
             favorite: host.favorite,
             rdp: host.rdp.clone(),
             gateway: host.rdp.gateway.clone().unwrap_or_default(),
+            ssh_user: host.ssh.user.clone().unwrap_or_default(),
+            ssh_key: host.ssh.key.clone().unwrap_or_default(),
             error: None,
         }
     }
@@ -85,6 +91,12 @@ impl HostForm {
             host.rdp = RdpOptions {
                 gateway: Some(self.gateway.clone()),
                 ..self.rdp.clone()
+            };
+        }
+        if self.protocol == Protocol::Ssh {
+            host.ssh = SshOptions {
+                user: Some(self.ssh_user.clone()),
+                key: Some(self.ssh_key.clone()),
             };
         }
         Ok(host)
@@ -340,12 +352,33 @@ impl HostConApp {
     }
 
     fn open_host(&mut self, id: Id) {
-        if let Some(host) = self.catalog.host(id)
-            && host.protocol == Protocol::Rdp
-        {
-            let host = host.clone();
-            self.open_rdp_external(host);
-        } else if let Some(index) = self.tabs.iter().position(|t| t.host == id) {
+        let Some(host) = self.catalog.host(id).cloned() else {
+            return;
+        };
+        match host.protocol {
+            Protocol::Rdp => self.open_rdp_external(host),
+            Protocol::Ssh => self.open_ssh_external(host),
+        }
+    }
+
+    /// Opens `ssh.exe` in a terminal as the host's own user, else its profile's user.
+    /// The profile password is not used: OpenSSH asks for it, or uses keys and the agent.
+    fn open_ssh_external(&mut self, host: Host) {
+        let user = host.ssh.user.clone().or_else(|| {
+            let name = self.catalog.effective_credential(host.id)?;
+            self.profiles
+                .iter()
+                .find(|p| p.name.to_lowercase() == name.to_lowercase())
+                .map(|p| p.user.clone())
+        });
+        self.launcher.open_ssh(SshJob { host, user });
+    }
+
+    /// Shows a session tab for the host, reusing its tab if open. Nothing opens tabs until
+    /// sessions are embedded (#8, #10); the tab strip and its tests stay ready for them.
+    #[allow(dead_code)]
+    fn open_tab(&mut self, id: Id) {
+        if let Some(index) = self.tabs.iter().position(|t| t.host == id) {
             self.active = Some(index);
         } else if let Some(host) = self.catalog.host(id) {
             self.tabs.push(SessionTab {
@@ -558,6 +591,7 @@ impl HostConApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::Job;
 
     fn app() -> HostConApp {
         HostConApp::with_catalog(Catalog::default(), None)
@@ -618,7 +652,7 @@ mod tests {
     fn editing_renames_the_open_tab() {
         let mut app = app();
         let id = add_host(&mut app, "srv", "h");
-        app.apply(Action::OpenHost(id));
+        app.open_tab(id);
         app.apply(Action::EditHost(id));
         let Some(Dialog::Host(form)) = &mut app.dialog else {
             panic!("no dialog");
@@ -635,9 +669,9 @@ mod tests {
         let mut app = app();
         let a = add_host(&mut app, "a", "h");
         let b = add_host(&mut app, "b", "h");
-        app.apply(Action::OpenHost(a));
-        app.apply(Action::OpenHost(b));
-        app.apply(Action::OpenHost(a));
+        app.open_tab(a);
+        app.open_tab(b);
+        app.open_tab(a);
         assert_eq!((app.tabs.len(), app.active), (2, Some(0)));
 
         app.apply(Action::SelectTab(1));
@@ -661,11 +695,25 @@ mod tests {
         let original = app.catalog.host(id).unwrap();
         assert_eq!((original.favorite, original.folder), (true, Some(folder)));
 
-        app.apply(Action::OpenHost(id));
+        app.open_tab(id);
         app.apply(Action::AskDeleteHost(id));
         app.apply(Action::ConfirmDialog);
         assert!(app.catalog.host(id).is_none());
         assert!(app.tabs.is_empty() && app.active.is_none());
+    }
+
+    fn recorded_rdp(recorder: &Recorder) -> RdpJob {
+        match recorder.jobs.lock().unwrap().remove(0) {
+            Job::Rdp(job) => job,
+            other => panic!("not RDP: {other:?}"),
+        }
+    }
+
+    fn recorded_ssh(recorder: &Recorder) -> SshJob {
+        match recorder.jobs.lock().unwrap().remove(0) {
+            Job::Ssh(job) => job,
+            other => panic!("not SSH: {other:?}"),
+        }
     }
 
     fn save_profile(app: &mut HostConApp, name: &str, user: &str, password: &str) {
@@ -773,9 +821,9 @@ mod tests {
         app.apply(Action::OpenHost(id));
         // No tab: the session is in its own window.
         assert!(app.tabs.is_empty() && app.active.is_none());
-        let jobs = recorder.jobs.lock().unwrap();
-        let login = jobs[0].login.as_ref().unwrap();
-        assert_eq!(jobs[0].host.address, "srv.lab.test");
+        let job = recorded_rdp(&recorder);
+        let login = job.login.as_ref().unwrap();
+        assert_eq!(job.host.address, "srv.lab.test");
         assert_eq!(
             (login.user.as_str(), login.password.as_str()),
             (r"LAB\admin", "pw-1")
@@ -791,7 +839,7 @@ mod tests {
         let id = app.catalog.add_host(host).unwrap();
 
         app.apply(Action::OpenHost(id));
-        assert!(recorder.jobs.lock().unwrap()[0].login.is_none());
+        assert!(recorded_rdp(&recorder).login.is_none());
         assert!(app.error.as_deref().unwrap().contains("Altro PC"));
         app.apply(Action::DismissNotice);
         assert!(app.error.is_none());
@@ -816,6 +864,35 @@ mod tests {
     }
 
     #[test]
+    fn an_ssh_host_opens_a_terminal_as_its_own_user_else_the_profile_user() {
+        let recorder = Recorder::default();
+        let mut app = app().with_launcher(Box::new(recorder.clone()));
+        app.apply(Action::NewProfile);
+        save_profile(&mut app, "Root lab", "root", "pw");
+        app.apply(Action::CancelDialog);
+
+        let mut host = Host::new("nas", "nas.lab.test", Protocol::Ssh);
+        host.credential = Some("Root lab".into());
+        let id = app.catalog.add_host(host).unwrap();
+        app.apply(Action::OpenHost(id));
+        let job = recorded_ssh(&recorder);
+        assert_eq!(job.user.as_deref(), Some("root"));
+        assert!(app.tabs.is_empty());
+
+        app.apply(Action::EditHost(id));
+        let Some(Dialog::Host(form)) = &mut app.dialog else {
+            panic!("no dialog");
+        };
+        form.ssh_user = " admin ".into();
+        form.ssh_key = r"C:\chiavi\nas".into();
+        app.apply(Action::ConfirmDialog);
+        app.apply(Action::OpenHost(id));
+        let job = recorded_ssh(&recorder);
+        assert_eq!(job.user.as_deref(), Some("admin"));
+        assert_eq!(job.host.ssh.key.as_deref(), Some(r"C:\chiavi\nas"));
+    }
+
+    #[test]
     fn deleting_the_shown_folder_goes_back_to_all() {
         let mut app = app();
         app.apply(Action::NewFolder(None));
@@ -828,7 +905,7 @@ mod tests {
 
         app.apply(Action::SelectFilter(Filter::Folder(folder)));
         let host = add_host(&mut app, "srv", "h");
-        app.apply(Action::OpenHost(host));
+        app.open_tab(host);
         app.apply(Action::AskDeleteFolder(folder));
         app.apply(Action::CancelDialog);
         assert_eq!(app.catalog.folders().len(), 1);

@@ -492,6 +492,26 @@ fn host_form(ui: &mut egui::Ui, catalog: &Catalog, profiles: &[Profile], form: &
                     .labelled_by(label.id);
                     ui.end_row();
                 }
+
+                if form.protocol == Protocol::Ssh {
+                    let label = ui.label(text::FIELD_SSH_USER);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut form.ssh_user)
+                            .hint_text(text::SSH_USER_HINT)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(label.id);
+                    ui.end_row();
+
+                    let label = ui.label(text::FIELD_SSH_KEY);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut form.ssh_key)
+                            .hint_text(text::SSH_KEY_HINT)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(label.id);
+                    ui.end_row();
+                }
             });
     });
     form_error(ui, form.error.as_deref());
