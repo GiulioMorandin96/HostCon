@@ -1,0 +1,456 @@
+//! Draws the window: tab strip, Dashboard (side list + connection cards), session
+//! placeholders and dialogs. It never changes the catalog: it returns `Action`s for `app`.
+
+use eframe::egui::{
+    self, Align, Color32, CornerRadius, Key, Layout, Modifiers, RichText, Sense, StrokeKind,
+    UiBuilder, vec2,
+};
+
+use crate::app::{Action, Dialog, FolderForm, HostConApp, HostForm, title_with_version};
+use crate::model::{Catalog, Host, Id, Protocol};
+use crate::text;
+use crate::view::{self, Filter};
+
+const CARD_SIZE: egui::Vec2 = vec2(236.0, 74.0);
+const SIDE_WIDTH: f32 = 190.0;
+
+pub fn draw(app: &mut HostConApp, root: &mut egui::Ui) -> Vec<Action> {
+    let mut actions = Vec::new();
+
+    if root.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K)) && app.dialog.is_none() {
+        actions.push(Action::ShowDashboard);
+        app.focus_search = true;
+    }
+
+    egui::Panel::top("tabs").show(root, |ui| tab_strip(app, ui, &mut actions));
+
+    if let Some(error) = &app.error {
+        egui::Panel::bottom("problem").show(root, |ui| {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        });
+    }
+
+    match app.active.and_then(|index| app.tabs.get(index)) {
+        Some(tab) => {
+            let host = app.catalog.host(tab.host);
+            egui::CentralPanel::default().show(root, |ui| session_placeholder(ui, host));
+        }
+        None => dashboard(app, root, &mut actions),
+    }
+
+    dialog(app, root.ctx(), &mut actions);
+    actions
+}
+
+fn tab_strip(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .selectable_label(app.active.is_none(), text::DASHBOARD)
+            .clicked()
+        {
+            actions.push(Action::ShowDashboard);
+        }
+        for (index, tab) in app.tabs.iter().enumerate() {
+            ui.separator();
+            let label = ui.selectable_label(app.active == Some(index), &tab.title);
+            if label.clicked() {
+                actions.push(Action::SelectTab(index));
+            }
+            if label.middle_clicked() || ui.small_button("×").on_hover_text(text::CLOSE).clicked()
+            {
+                actions.push(Action::CloseTab(index));
+            }
+        }
+    });
+}
+
+fn session_placeholder(ui: &mut egui::Ui, host: Option<&Host>) {
+    ui.centered_and_justified(|ui| {
+        let title = match host {
+            Some(host) => format!(
+                "{} — {} {}:{}",
+                host.name,
+                text::protocol(host.protocol),
+                host.address,
+                host.effective_port()
+            ),
+            None => String::new(),
+        };
+        ui.label(format!("{title}\n\n{}", text::SESSION_PLACEHOLDER));
+    });
+}
+
+fn dashboard(app: &mut HostConApp, root: &mut egui::Ui, actions: &mut Vec<Action>) {
+    egui::Panel::left("groups")
+        .resizable(false)
+        .exact_size(SIDE_WIDTH)
+        .show(root, |ui| side_list(app, ui, actions));
+
+    egui::CentralPanel::default().show(root, |ui| {
+        ui.horizontal(|ui| {
+            let search = ui.add(
+                egui::TextEdit::singleline(&mut app.search)
+                    .hint_text(text::SEARCH_HINT)
+                    .desired_width(280.0),
+            );
+            if std::mem::take(&mut app.focus_search) {
+                search.request_focus();
+            }
+            let enter = search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if enter
+                && let Some(first) =
+                    view::visible_hosts(&app.catalog, app.filter, &app.search).first()
+            {
+                actions.push(Action::OpenHost(first.id));
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button(text::NEW_HOST).clicked() {
+                    actions.push(Action::NewHost);
+                }
+            });
+        });
+        ui.add_space(6.0);
+
+        let hosts = view::visible_hosts(&app.catalog, app.filter, &app.search);
+        if hosts.is_empty() {
+            let message = if app.catalog.hosts().is_empty() {
+                format!("{}\n\n{}", title_with_version(), text::EMPTY_CATALOG)
+            } else if !app.search.trim().is_empty() {
+                text::EMPTY_SEARCH.to_owned()
+            } else {
+                text::EMPTY_GROUP.to_owned()
+            };
+            ui.centered_and_justified(|ui| ui.weak(message));
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                    for host in hosts {
+                        card(ui, &app.catalog, host, actions);
+                    }
+                });
+            });
+    });
+}
+
+fn side_list(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    let searching = !app.search.trim().is_empty();
+    let mut group = |ui: &mut egui::Ui, filter: Filter, label: String| {
+        let selected = !searching && app.filter == filter;
+        let response = ui.selectable_label(selected, label);
+        if response.clicked() {
+            actions.push(Action::SelectFilter(filter));
+        }
+        response
+    };
+
+    ui.add_space(4.0);
+    let all = app.catalog.hosts().len();
+    group(ui, Filter::All, format!("{} ({all})", text::ALL));
+    let favorites = app.catalog.favorites().count();
+    group(
+        ui,
+        Filter::Favorites,
+        format!("{} ({favorites})", text::FAVORITES),
+    );
+
+    ui.add_space(8.0);
+    ui.weak(text::FOLDERS);
+    let mut folder_actions = Vec::new();
+    egui::ScrollArea::vertical()
+        .max_height(ui.available_height() - 32.0)
+        .show(ui, |ui| {
+            for (id, depth) in view::folder_tree(&app.catalog) {
+                let Some(folder) = app.catalog.folder(id) else {
+                    continue;
+                };
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0 * depth as f32);
+                    let response = group(ui, Filter::Folder(id), folder.name.clone());
+                    response.context_menu(|ui| {
+                        if ui.button(text::NEW_SUBFOLDER).clicked() {
+                            folder_actions.push(Action::NewFolder(Some(id)));
+                            ui.close();
+                        }
+                        if ui.button(text::RENAME).clicked() {
+                            folder_actions.push(Action::RenameFolder(id));
+                            ui.close();
+                        }
+                        if ui.button(text::DELETE).clicked() {
+                            folder_actions.push(Action::AskDeleteFolder(id));
+                            ui.close();
+                        }
+                    });
+                });
+            }
+        });
+    if ui.button(text::NEW_FOLDER).clicked() {
+        folder_actions.push(Action::NewFolder(None));
+    }
+    actions.extend(folder_actions);
+}
+
+/// One connection: protocol, name, address. Double click connects, right click opens the menu.
+fn card(ui: &mut egui::Ui, catalog: &Catalog, host: &Host, actions: &mut Vec<Action>) {
+    let (rect, response) = ui.allocate_exact_size(CARD_SIZE, Sense::click());
+    let visuals = ui.visuals();
+    let fill = if response.hovered() {
+        visuals.widgets.hovered.weak_bg_fill
+    } else {
+        visuals.faint_bg_color
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(6),
+        fill,
+        visuals.widgets.noninteractive.bg_stroke,
+        StrokeKind::Inside,
+    );
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, host.name.as_str()));
+    if host.favorite {
+        ui.painter().circle_filled(
+            rect.right_top() + vec2(-12.0, 12.0),
+            3.5,
+            Color32::from_rgb(0xe0, 0xa8, 0x2e),
+        );
+    }
+
+    let mut content = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect.shrink(10.0))
+            .layout(Layout::top_down(Align::Min)),
+    );
+    // Text inside the card must not catch the mouse: a double click anywhere on it connects.
+    content.style_mut().interaction.selectable_labels = false;
+    content.horizontal(|ui| {
+        ui.label(
+            RichText::new(text::protocol(host.protocol))
+                .small()
+                .strong()
+                .color(protocol_color(host.protocol)),
+        );
+        ui.add(egui::Label::new(RichText::new(&host.name).strong()).truncate());
+    });
+    let address = match host.port {
+        Some(port) => format!("{}:{port}", host.address),
+        None => host.address.clone(),
+    };
+    content.add(egui::Label::new(RichText::new(address).weak()).truncate());
+    let place = view::folder_path(catalog, host.folder);
+    content.add(egui::Label::new(RichText::new(place).small().weak()).truncate());
+
+    if response.double_clicked() {
+        actions.push(Action::OpenHost(host.id));
+    }
+    response.context_menu(|ui| host_menu(ui, catalog, host, actions));
+}
+
+fn host_menu(ui: &mut egui::Ui, catalog: &Catalog, host: &Host, actions: &mut Vec<Action>) {
+    let mut pick = |ui: &mut egui::Ui, label: &str, action: Action| {
+        if ui.button(label).clicked() {
+            actions.push(action);
+            ui.close();
+        }
+    };
+    pick(ui, text::CONNECT, Action::OpenHost(host.id));
+    pick(ui, text::EDIT, Action::EditHost(host.id));
+    pick(ui, text::DUPLICATE, Action::DuplicateHost(host.id));
+    let favorite = if host.favorite {
+        text::REMOVE_FAVORITE
+    } else {
+        text::ADD_FAVORITE
+    };
+    pick(ui, favorite, Action::ToggleFavorite(host.id));
+    ui.menu_button(text::MOVE_TO, |ui| {
+        for (folder, label) in folder_choices(catalog) {
+            if folder != host.folder {
+                pick(ui, &label, Action::MoveHost(host.id, folder));
+            }
+        }
+    });
+    ui.separator();
+    pick(ui, text::DELETE, Action::AskDeleteHost(host.id));
+}
+
+fn protocol_color(protocol: Protocol) -> Color32 {
+    match protocol {
+        Protocol::Rdp => Color32::from_rgb(0x3b, 0x82, 0xc4),
+        Protocol::Ssh => Color32::from_rgb(0x3a, 0x9a, 0x5c),
+    }
+}
+
+/// "(no folder)" followed by every folder as its full path.
+fn folder_choices(catalog: &Catalog) -> Vec<(Option<Id>, String)> {
+    let mut choices = vec![(None, text::NO_FOLDER.to_owned())];
+    for (id, _) in view::folder_tree(catalog) {
+        choices.push((Some(id), view::folder_path(catalog, Some(id))));
+    }
+    choices
+}
+
+fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) {
+    let Some(dialog) = &mut app.dialog else {
+        return;
+    };
+    let catalog = &app.catalog;
+    let modal = egui::Modal::new(egui::Id::unique("dialog")).show(ctx, |ui| {
+        ui.set_width(380.0);
+        let confirm_label = match dialog {
+            Dialog::Host(form) => {
+                host_form(ui, catalog, form);
+                text::SAVE
+            }
+            Dialog::Folder(form) => {
+                folder_form(ui, form);
+                text::SAVE
+            }
+            Dialog::DeleteHost(id) => {
+                let name = catalog.host(*id).map(|h| h.name.as_str()).unwrap_or("");
+                ui.label(text::confirm_delete_host(name));
+                text::DELETE
+            }
+            Dialog::DeleteFolder(id) => {
+                let name = catalog.folder(*id).map(|f| f.name.as_str()).unwrap_or("");
+                let inside = catalog.subtree(*id);
+                let hosts = catalog
+                    .hosts()
+                    .iter()
+                    .filter(|h| h.folder.is_some_and(|f| inside.contains(&f)))
+                    .count();
+                ui.label(text::confirm_delete_folder(name, inside.len() - 1, hosts));
+                text::DELETE
+            }
+        };
+        ui.add_space(10.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.button(confirm_label).clicked() {
+                actions.push(Action::ConfirmDialog);
+            }
+            if ui.button(text::CANCEL).clicked() {
+                actions.push(Action::CancelDialog);
+            }
+        });
+    });
+    if modal.should_close() && actions.is_empty() {
+        actions.push(Action::CancelDialog);
+    }
+}
+
+fn host_form(ui: &mut egui::Ui, catalog: &Catalog, form: &mut HostForm) {
+    let title = if form.id.is_some() {
+        text::HOST_EDIT_TITLE
+    } else {
+        text::HOST_NEW_TITLE
+    };
+    ui.heading(title);
+    ui.add_space(6.0);
+    egui::Grid::new("host_form")
+        .num_columns(2)
+        .spacing(vec2(12.0, 8.0))
+        .show(ui, |ui| {
+            let label = ui.label(text::FIELD_NAME);
+            ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(f32::INFINITY))
+                .labelled_by(label.id);
+            ui.end_row();
+
+            let label = ui.label(text::FIELD_ADDRESS);
+            ui.add(
+                egui::TextEdit::singleline(&mut form.address)
+                    .hint_text(text::ADDRESS_HINT)
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(label.id);
+            ui.end_row();
+
+            ui.label(text::FIELD_PROTOCOL);
+            ui.horizontal(|ui| {
+                for protocol in [Protocol::Rdp, Protocol::Ssh] {
+                    ui.selectable_value(&mut form.protocol, protocol, text::protocol(protocol));
+                }
+            });
+            ui.end_row();
+
+            let label = ui.label(text::FIELD_FOLDER);
+            let choices = folder_choices(catalog);
+            let current = choices
+                .iter()
+                .find(|(id, _)| *id == form.folder)
+                .map(|(_, label)| label.clone())
+                .unwrap_or_default();
+            egui::ComboBox::from_id_salt("host_folder")
+                .selected_text(current)
+                .width(240.0)
+                .show_ui(ui, |ui| {
+                    for (id, label) in choices {
+                        ui.selectable_value(&mut form.folder, id, label);
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+            ui.end_row();
+        });
+
+    ui.add_space(4.0);
+    ui.collapsing(text::ADVANCED, |ui| {
+        egui::Grid::new("host_form_advanced")
+            .num_columns(2)
+            .spacing(vec2(12.0, 8.0))
+            .show(ui, |ui| {
+                let label = ui.label(text::FIELD_PORT);
+                ui.add(
+                    egui::TextEdit::singleline(&mut form.port)
+                        .hint_text(text::default_port_hint(form.protocol))
+                        .desired_width(110.0),
+                )
+                .labelled_by(label.id);
+                ui.end_row();
+
+                ui.label(text::FIELD_CREDENTIAL);
+                ui.add(
+                    egui::TextEdit::singleline(&mut form.credential).desired_width(f32::INFINITY),
+                );
+                ui.end_row();
+
+                ui.label(text::FIELD_NOTES);
+                ui.add(
+                    egui::TextEdit::multiline(&mut form.notes)
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY),
+                );
+                ui.end_row();
+
+                ui.label("");
+                ui.checkbox(&mut form.favorite, text::FIELD_FAVORITE);
+                ui.end_row();
+            });
+    });
+    form_error(ui, form.error.as_deref());
+}
+
+fn folder_form(ui: &mut egui::Ui, form: &mut FolderForm) {
+    let title = if form.id.is_some() {
+        text::FOLDER_RENAME_TITLE
+    } else {
+        text::FOLDER_NEW_TITLE
+    };
+    ui.heading(title);
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        let label = ui.label(text::FIELD_NAME);
+        ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(f32::INFINITY))
+            .labelled_by(label.id)
+            .request_focus();
+    });
+    form_error(ui, form.error.as_deref());
+}
+
+fn form_error(ui: &mut egui::Ui, error: Option<&str>) {
+    if let Some(error) = error {
+        ui.add_space(4.0);
+        ui.colored_label(ui.visuals().error_fg_color, error);
+    }
+}
