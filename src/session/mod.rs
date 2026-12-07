@@ -68,6 +68,14 @@ pub struct WebJob {
     pub host: Host,
 }
 
+/// A page of HostCon itself (the releases), to open in the system browser.
+#[derive(Debug)]
+pub struct PageJob {
+    /// What failed, if the browser does not open: the start of the message in the status bar.
+    pub name: String,
+    pub url: String,
+}
+
 /// A VNC host to open in an external viewer.
 #[derive(Debug)]
 pub struct VncJob {
@@ -80,6 +88,7 @@ pub struct VncJob {
 #[derive(Debug)]
 pub enum Job {
     Web(WebJob),
+    Page(PageJob),
     Vnc(VncJob),
     Rdp(RdpJob),
     /// RDP inside the main window.
@@ -145,6 +154,8 @@ pub trait Launcher {
     fn open_ssh(&mut self, job: SshJob);
     /// Opens the host's page in the default browser.
     fn open_web(&mut self, job: WebJob);
+    /// Opens a page of HostCon itself in the default browser.
+    fn open_page(&mut self, job: PageJob);
     /// Opens the host in an external VNC viewer.
     fn open_vnc(&mut self, job: VncJob);
     /// Starts an RDP session inside the main window. It must run on the interface thread.
@@ -186,6 +197,10 @@ impl Launcher for Recorder {
 
     fn open_web(&mut self, job: WebJob) {
         self.record(Job::Web(job));
+    }
+
+    fn open_page(&mut self, job: PageJob) {
+        self.record(Job::Page(job));
     }
 
     fn open_vnc(&mut self, job: VncJob) {
@@ -282,6 +297,20 @@ impl Launcher for ExternalLauncher {
         std::thread::spawn(move || {
             if let Err(error) = run_browser(&job.host.web_url()) {
                 let host = job.host.name;
+                let _ = sender.send(Notice::Failed { host, error });
+                if let Some(wake) = &waker {
+                    wake();
+                }
+            }
+        });
+    }
+
+    fn open_page(&mut self, job: PageJob) {
+        let sender = self.sender.clone();
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            if let Err(error) = run_browser(&job.url) {
+                let host = job.name;
                 let _ = sender.send(Notice::Failed { host, error });
                 if let Some(wake) = &waker {
                     wake();

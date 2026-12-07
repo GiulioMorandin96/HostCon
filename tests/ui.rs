@@ -40,6 +40,7 @@ fn opened(recorder: &Recorder) -> Vec<String> {
             Job::Ssh(job) | Job::EmbeddedSsh(job) => job.host.name.clone(),
             Job::Web(job) => job.host.name.clone(),
             Job::Vnc(job) => job.host.name.clone(),
+            Job::Page(job) => job.url.clone(),
         })
         .collect()
 }
@@ -533,6 +534,20 @@ fn a_host_that_answers_gets_a_dot_and_none_when_checks_are_off() {
     harness.run();
     assert!(!harness.state().settings.reachability);
     assert_eq!(harness.state().reach(id), None);
+}
+
+#[test]
+fn the_settings_show_the_version_and_open_the_releases_page() {
+    let (mut harness, recorder) = harness_recording(Catalog::default());
+    harness.get_by_label(text::SETTINGS).click();
+    harness.run();
+    harness.get_by_label(&hostcon::app::title_with_version());
+    harness.get_by_label(text::CHECK_UPDATES).click();
+    harness.run();
+    assert_eq!(
+        opened(&recorder),
+        ["https://github.com/GiulioMorandin96/HostCon/releases"]
+    );
 }
 
 #[test]

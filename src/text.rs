@@ -256,6 +256,11 @@ pub const SETTING_PREVIEWS_HINT: &str = "Qualche secondo dopo l'accesso, e quand
 pub const SETTING_THEME: &str = "Tema";
 pub const SETTING_VNC_VIEWER: &str = "Visualizzatore VNC";
 pub const SETTING_VNC_VIEWER_HINT: &str = "vuoto = cerca TightVNC, TigerVNC, RealVNC o UltraVNC";
+pub const CHECK_UPDATES: &str = "Cerca aggiornamenti";
+pub const CHECK_UPDATES_HINT: &str = "Apre nel browser la pagina dei rilasci di HostCon su \
+     GitHub. Se c'è una versione più nuova, il suo installer aggiorna tenendo connessioni e \
+     impostazioni. HostCon non controlla da solo.";
+
 pub const SHORTCUTS: &str = "Scorciatoie da tastiera";
 /// Key and what it does; in a session window (RDP) the keys go to the remote PC.
 pub const SHORTCUT_LIST: [(&str, &str); 7] = [

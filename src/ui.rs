@@ -681,7 +681,7 @@ fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
                 Some(text::DELETE)
             }
             Dialog::Settings(form) => {
-                settings_form(ui, form);
+                settings_form(ui, form, actions);
                 Some(text::SAVE)
             }
             Dialog::Import(plan) => {
@@ -713,7 +713,7 @@ fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
 }
 
 /// The few settings, and the list of shortcuts.
-fn settings_form(ui: &mut egui::Ui, form: &mut SettingsForm) {
+fn settings_form(ui: &mut egui::Ui, form: &mut SettingsForm, actions: &mut Vec<Action>) {
     ui.heading(text::SETTINGS);
     ui.add_space(6.0);
     ui.checkbox(&mut form.reachability, text::SETTING_REACHABILITY);
@@ -757,6 +757,17 @@ fn settings_form(ui: &mut egui::Ui, form: &mut SettingsForm) {
             }
         });
     ui.weak(text::SHORTCUTS_NOTE);
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.label(title_with_version());
+        if ui
+            .link(text::CHECK_UPDATES)
+            .on_hover_text(text::CHECK_UPDATES_HINT)
+            .clicked()
+        {
+            actions.push(Action::OpenReleases);
+        }
+    });
     if let Some(error) = &form.error {
         ui.colored_label(ui.visuals().error_fg_color, error);
     }
