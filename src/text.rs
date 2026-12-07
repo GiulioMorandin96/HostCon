@@ -313,7 +313,10 @@ pub const SETTING_PREVIEWS_HINT: &str = "Qualche secondo dopo l'accesso, e quand
 pub const SETTING_THEME: &str = "Tema";
 pub const SETTING_ACCENT: &str = "Accento";
 pub const SETTING_VNC_VIEWER: &str = "Visualizzatore VNC";
+#[cfg(windows)]
 pub const SETTING_VNC_VIEWER_HINT: &str = "vuoto = cerca TightVNC, TigerVNC, RealVNC o UltraVNC";
+#[cfg(not(windows))]
+pub const SETTING_VNC_VIEWER_HINT: &str = "vuoto = Condivisione schermo di macOS";
 pub const CHECK_UPDATES: &str = "Cerca aggiornamenti";
 pub const CHECK_UPDATES_HINT: &str = "Apre nel browser la pagina dei rilasci di HostCon su \
      GitHub. Se c'è una versione più nuova, il suo installer aggiorna tenendo connessioni e \
@@ -488,6 +491,7 @@ pub fn session_failed(host: &str, error: &SessionError) -> String {
         }
         SessionError::Browser(error) => format!("impossibile aprire il browser ({error})."),
         SessionError::NotHere => "su macOS non è ancora disponibile.".to_owned(),
+        SessionError::RdpClientMissing => "Windows App di Microsoft non è installata. Si scarica gratis dal Mac App Store; poi il doppio clic apre la connessione lì.".to_owned(),
     };
     format!("{host}: {reason}")
 }

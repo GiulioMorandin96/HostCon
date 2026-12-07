@@ -37,19 +37,40 @@ pub fn find_viewer(
 
 /// The argument for the viewer: `host::port`, IPv6 addresses in brackets.
 pub fn vnc_target(host: &Host) -> Result<String, BadValue> {
+    Ok(format!(
+        "{}::{}",
+        checked_address(host)?,
+        host.effective_port()
+    ))
+}
+
+/// The address for macOS: `vnc://host:port`, which `open` hands to Screen Sharing (or to the
+/// app that took over `vnc://`). IPv6 addresses in brackets.
+pub fn vnc_url(host: &Host) -> Result<String, BadValue> {
+    Ok(format!(
+        "vnc://{}:{}",
+        checked_address(host)?,
+        host.effective_port()
+    ))
+}
+
+/// The address, in brackets when it is IPv6. It cannot be taken for an option or a path,
+/// nor split into two arguments.
+fn checked_address(host: &Host) -> Result<String, BadValue> {
     let address = host.address.trim();
     if address.is_empty()
         || address.starts_with(['-', '/'])
-        || address.chars().any(|c| c.is_whitespace() || c.is_control())
+        || address
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '@' | '?' | '#'))
     {
         return Err(BadValue::Address);
     }
-    let address = if address.contains(':') {
+    Ok(if address.contains(':') {
         format!("[{address}]")
     } else {
         address.to_owned()
-    };
-    Ok(format!("{address}::{}", host.effective_port()))
+    })
 }
 
 #[cfg(test)]
@@ -68,8 +89,19 @@ mod tests {
     }
 
     #[test]
+    fn the_url_for_macos_names_the_port_with_one_colon() {
+        let mut host = Host::new("pc", " pc.lab.test ", Protocol::Vnc);
+        assert_eq!(vnc_url(&host).unwrap(), "vnc://pc.lab.test:5900");
+        host.address = "fe80::1".into();
+        host.port = Some(5901);
+        assert_eq!(vnc_url(&host).unwrap(), "vnc://[fe80::1]:5901");
+        host.address = "user@pc".into();
+        assert_eq!(vnc_url(&host), Err(BadValue::Address));
+    }
+
+    #[test]
     fn options_and_split_values_are_refused() {
-        for address in ["-config x", "/password=x", "a b", " "] {
+        for address in ["-config x", "/password=x", "a b", " ", "x@evil", "h?a=1"] {
             let host = Host::new("pc", address, Protocol::Vnc);
             assert_eq!(vnc_target(&host), Err(BadValue::Address), "{address:?}");
         }
