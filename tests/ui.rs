@@ -8,7 +8,7 @@ use hostcon::app::{Dialog, HostConApp, MessageKind};
 use hostcon::model::{Catalog, Host, Protocol};
 use hostcon::reachability::Reach;
 use hostcon::session::{Job, Recorder};
-use hostcon::settings::Settings;
+use hostcon::settings::{Accent, Settings};
 use hostcon::text;
 use hostcon::view::Filter;
 
@@ -548,6 +548,45 @@ fn the_settings_show_the_version_and_open_the_releases_page() {
         opened(&recorder),
         ["https://github.com/GiulioMorandin96/HostCon/releases"]
     );
+}
+
+#[test]
+fn a_chosen_accent_colours_both_themes() {
+    let mut harness = harness(Catalog::default());
+    let stock = egui::Visuals::dark().selection.bg_fill;
+    assert_eq!(
+        harness
+            .ctx
+            .style_of(egui::Theme::Dark)
+            .visuals
+            .selection
+            .bg_fill,
+        stock
+    );
+    harness.get_by_label(text::SETTINGS).click();
+    harness.run();
+    harness.get_by_label(text::accent(Accent::Green)).click();
+    harness.run();
+    harness.get_by_label(text::SAVE).click();
+    harness.run();
+    assert_eq!(harness.state().settings.accent, Accent::Green);
+    let dark = harness
+        .ctx
+        .style_of(egui::Theme::Dark)
+        .visuals
+        .selection
+        .bg_fill;
+    let light = harness
+        .ctx
+        .style_of(egui::Theme::Light)
+        .visuals
+        .selection
+        .bg_fill;
+    assert_ne!(dark, stock);
+    assert_ne!(light, egui::Visuals::light().selection.bg_fill);
+    // Green: the green channel leads in both shades.
+    assert!(dark.g() > dark.r() && dark.g() > dark.b());
+    assert!(light.g() > light.r() && light.g() > light.b());
 }
 
 #[test]
