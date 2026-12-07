@@ -3,6 +3,8 @@
 
 pub mod app;
 pub mod askpass;
+pub mod file_dialog;
+pub mod import;
 pub mod model;
 pub mod secrets;
 pub mod session;

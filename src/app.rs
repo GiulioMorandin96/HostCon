@@ -4,9 +4,12 @@
 //! «Apri in finestra esterna» opens them in `mstsc` or in Windows Terminal.
 
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+
+use crate::import::{self, ImportError, Plan};
 
 use crate::model::{Catalog, Host, Id, Protocol, RdpOptions, SshOptions};
 use crate::secrets::{self, MemoryVault, Profile, Vault, WindowsVault};
@@ -206,6 +209,8 @@ pub enum Dialog {
     Profile(ProfileForm),
     DeleteProfile(String),
     QuickProfile(QuickProfileForm),
+    /// What an import will add, before it is confirmed.
+    Import(Plan),
 }
 
 /// Something the user asked for while a frame was drawn.
@@ -235,6 +240,10 @@ pub enum Action {
     NewProfile,
     EditProfile(String),
     AskDeleteProfile(String),
+    /// Picks files to import with the «Apri» dialog.
+    Import,
+    /// Imports these files (dropped on the window).
+    ImportFiles(Vec<PathBuf>),
     DismissNotice,
     ConfirmDialog,
     CancelDialog,
@@ -270,7 +279,15 @@ pub struct HostConApp {
     /// egui's own shortcuts (Ctrl+Q quits, Ctrl +/− zooms) are off while a terminal is in
     /// front: those keys belong to the program.
     shortcuts_off: bool,
+    /// An import under way: the files being picked or read on a thread of their own. `None`
+    /// from the thread means the user picked nothing.
+    import: Option<Receiver<Option<Result<Plan, ImportError>>>>,
+    /// Wakes the interface when the import thread is done; set on the first frame.
+    repaint: Option<egui::Context>,
 }
+
+/// Type of the files offered by «Importa…».
+const IMPORT_PATTERNS: &str = "*.xml;*.rdp";
 
 impl HostConApp {
     /// Reads the saved connections. On failure starts empty, says why, and never writes:
@@ -337,6 +354,8 @@ impl HostConApp {
             pixels_per_point: 1.0,
             terminal_grid: GridSize::DEFAULT,
             shortcuts_off: false,
+            import: None,
+            repaint: None,
         }
     }
 
@@ -460,6 +479,23 @@ impl HostConApp {
                 }
             }
             Action::AskDeleteProfile(name) => self.dialog = Some(Dialog::DeleteProfile(name)),
+            Action::Import => {
+                let owner = self.parent;
+                self.start_import(move || {
+                    // mRemoteNG keeps its file here; elsewhere the dialog starts where it was.
+                    let start = std::env::var_os("APPDATA")
+                        .map(|d| PathBuf::from(d).join("mRemoteNG"))
+                        .filter(|d| d.is_dir());
+                    crate::file_dialog::pick_files(
+                        owner,
+                        text::IMPORT_PICK_TITLE,
+                        text::IMPORT_FILTER,
+                        IMPORT_PATTERNS,
+                        start.as_deref(),
+                    )
+                });
+            }
+            Action::ImportFiles(paths) => self.start_import(move || paths),
             Action::DismissNotice => self.error = None,
             // Leaving a profile dialog goes back to the list of profiles.
             Action::CancelDialog => {
@@ -903,6 +939,7 @@ impl HostConApp {
                 self.refresh_profiles();
                 self.dialog = Some(Dialog::Profiles);
             }
+            Dialog::Import(plan) => self.confirm_import(plan),
         }
     }
 
@@ -938,6 +975,73 @@ impl HostConApp {
         Ok(())
     }
 
+    /// Whether an import is picking or reading its files.
+    pub fn importing(&self) -> bool {
+        self.import.is_some()
+    }
+
+    /// Picks the files with `pick` and reads them, on a thread of their own: the dialog and
+    /// the disk never hold up the interface. The plan comes back in `collect_import`.
+    fn start_import(&mut self, pick: impl FnOnce() -> Vec<PathBuf> + Send + 'static) {
+        if self.import.is_some() {
+            return;
+        }
+        let (sender, receiver) = channel();
+        let repaint = self.repaint.clone();
+        let started = std::thread::Builder::new()
+            .name("import".into())
+            .spawn(move || {
+                let paths = pick();
+                let read = (!paths.is_empty()).then(|| import::read_files(&paths));
+                // The interface may have gone away meanwhile: nothing to tell then.
+                let _ = sender.send(read);
+                if let Some(repaint) = repaint {
+                    repaint.request_repaint();
+                }
+            });
+        match started {
+            Ok(_) => self.import = Some(receiver),
+            Err(error) => self.error = Some(text::import_failed(&ImportError::Thread(error))),
+        }
+    }
+
+    /// The import's plan, once read: shown for confirmation, or the reason it failed.
+    fn collect_import(&mut self) {
+        let Some(receiver) = &self.import else {
+            return;
+        };
+        let read = match receiver.try_recv() {
+            Ok(read) => read,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => None,
+        };
+        self.import = None;
+        match read {
+            Some(Ok(plan)) => self.dialog = Some(Dialog::Import(plan)),
+            Some(Err(error)) => self.error = Some(text::import_failed(&error)),
+            None => {}
+        }
+    }
+
+    /// Adds the plan to a copy of the catalog, kept only if all of it went in.
+    fn confirm_import(&mut self, plan: Plan) {
+        let mut catalog = self.catalog.clone();
+        let result = import::apply(plan, &mut catalog, self.vault.as_mut());
+        // Profiles already made stay, even when a later step failed: they are listed anyway.
+        self.refresh_profiles();
+        match result {
+            Ok(summary) => {
+                self.catalog = catalog;
+                self.error = None;
+                self.persist();
+                if self.error.is_none() {
+                    self.error = Some(text::import_done(&summary));
+                }
+            }
+            Err(error) => self.error = Some(text::import_apply_failed(&error)),
+        }
+    }
+
     /// Writes the catalog to disk, if there is a place to write it.
     fn persist(&mut self) {
         if let Some(path) = &self.path {
@@ -966,7 +1070,11 @@ impl HostConApp {
                 .set_waker(Box::new(move || waker.request_repaint()));
             self.waker_set = true;
         }
+        if self.repaint.is_none() {
+            self.repaint = Some(ctx.clone());
+        }
         self.pixels_per_point = ctx.pixels_per_point();
+        self.collect_import();
         self.collect_notices();
         self.collect_session_events();
         for action in ui::draw(self, root) {
@@ -1626,5 +1734,103 @@ mod tests {
         assert!(app.catalog.folders().is_empty() && app.catalog.hosts().is_empty());
         assert_eq!(app.filter, Filter::All);
         assert!(app.tabs.is_empty());
+    }
+
+    /// Waits for the import thread, as the next frames would.
+    fn wait_import(app: &mut HostConApp) {
+        let start = Instant::now();
+        while app.importing() && start.elapsed() < Duration::from_secs(10) {
+            app.collect_import();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!app.importing(), "import still running");
+    }
+
+    /// A folder with a made-up mRemoteNG file and a `.rdp` file (no real hosts or accounts).
+    fn sample_files(test: &str) -> (PathBuf, Vec<PathBuf>) {
+        // Encrypted by mRemoteNG with its default password (public sample).
+        const PASSWORD: &str = "aEWNFV5uGcjUHF0uS17QTdT9kVqtKCPeoC0Nw5dmaPFjNQ2kt/zO5xDqE4HdVmHAowVRdC7emf7lWWA10dQKiw==";
+        let dir = std::env::temp_dir().join(format!("hostcon-app-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let xml = dir.join("confCons.xml");
+        std::fs::write(
+            &xml,
+            format!(
+                r#"<?xml version="1.0" encoding="utf-8"?>
+<mrng:Connections xmlns:mrng="http://mremoteng.org" Name="Connections" EncryptionEngine="AES"
+    BlockCipherMode="GCM" KdfIterations="1000" FullFileEncryption="false" ConfVersion="2.6">
+  <Node Name="Clienti" Type="Container" Username="admin" Password="{PASSWORD}">
+    <Node Name="dc01" Type="Connection" Hostname="dc01.lab.test" Protocol="RDP"
+        InheritUsername="true" InheritPassword="true" />
+    <Node Name="web" Type="Connection" Hostname="web.lab.test" Protocol="SSH2" Username="root" />
+  </Node>
+  <Node Name="vnc" Type="Connection" Hostname="vnc.lab.test" Protocol="VNC" />
+</mrng:Connections>"#
+            ),
+        )
+        .unwrap();
+        let rdp = dir.join("Ufficio.rdp");
+        std::fs::write(&rdp, "full address:s:pc.lab.test\r\n").unwrap();
+        (dir, vec![xml, rdp])
+    }
+
+    #[test]
+    fn dropped_files_are_shown_first_then_imported() {
+        let (dir, files) = sample_files("import");
+        let mut app = app();
+
+        app.apply(Action::ImportFiles(files.clone()));
+        wait_import(&mut app);
+        let Some(Dialog::Import(plan)) = &app.dialog else {
+            panic!("no preview");
+        };
+        assert_eq!(
+            (plan.count(Protocol::Rdp), plan.count(Protocol::Ssh)),
+            (2, 1)
+        );
+        assert_eq!((plan.logins(), plan.skipped.len()), (1, 1));
+        // Leaving the preview changes nothing.
+        app.apply(Action::CancelDialog);
+        assert!(app.catalog.hosts().is_empty() && app.profiles.is_empty());
+
+        app.apply(Action::ImportFiles(files.clone()));
+        wait_import(&mut app);
+        app.apply(Action::ConfirmDialog);
+        assert!(app.dialog.is_none());
+        assert_eq!(app.catalog.hosts().len(), 3);
+        assert_eq!(app.profiles.len(), 1);
+        assert_eq!(app.profiles[0].user, "admin");
+        assert!(app.error.as_deref().unwrap().starts_with("Importate 3"));
+        let dc01 = app
+            .catalog
+            .hosts()
+            .iter()
+            .find(|h| h.name == "dc01")
+            .unwrap();
+        assert_eq!(dc01.credential.as_deref(), Some("admin"));
+
+        // The same file again: a second folder, the same profile.
+        app.apply(Action::ImportFiles(files));
+        wait_import(&mut app);
+        app.apply(Action::ConfirmDialog);
+        assert_eq!(app.catalog.hosts().len(), 6);
+        assert_eq!(app.catalog.folders_in(None).count(), 2);
+        assert_eq!(app.profiles.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_reported() {
+        let mut app = app();
+        let missing = std::env::temp_dir().join("hostcon-app-missing.rdp");
+        app.apply(Action::ImportFiles(vec![missing]));
+        wait_import(&mut app);
+        assert!(app.dialog.is_none() && app.catalog.hosts().is_empty());
+        assert!(
+            app.error
+                .as_deref()
+                .unwrap()
+                .starts_with("Importazione non riuscita")
+        );
     }
 }

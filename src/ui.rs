@@ -11,6 +11,7 @@ use crate::app::{
     Action, Dialog, FolderForm, HostConApp, HostForm, ProfileForm, QuickProfileForm,
     title_with_version,
 };
+use crate::import::{Plan, Source};
 use crate::model::{Catalog, Host, Id, Protocol};
 use crate::secrets::Profile;
 use crate::terminal_view::{self, Keyboard};
@@ -30,6 +31,21 @@ pub fn draw(app: &mut HostConApp, root: &mut egui::Ui) -> Vec<Action> {
     {
         actions.push(Action::ShowDashboard);
         app.focus_search = true;
+    }
+
+    // Files dropped on the window are imported (mRemoteNG or `.rdp`).
+    if app.dialog.is_none() && !app.importing() {
+        let dropped: Vec<std::path::PathBuf> = root.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        });
+        if !dropped.is_empty() {
+            actions.push(Action::ImportFiles(dropped));
+        }
     }
 
     egui::Panel::top("tabs").show(root, |ui| tab_strip(app, ui, &mut actions));
@@ -274,6 +290,13 @@ fn side_list(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
             folder_actions.push(Action::ShowProfiles);
         }
     });
+    let import = ui.add_enabled(!app.importing(), egui::Button::new(text::IMPORT));
+    if import
+        .on_disabled_hover_text(text::IMPORT_READING)
+        .clicked()
+    {
+        folder_actions.push(Action::Import);
+    }
     actions.extend(folder_actions);
 }
 
@@ -432,6 +455,11 @@ fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
                 ui.label(text::confirm_delete_folder(name, inside.len() - 1, hosts));
                 Some(text::DELETE)
             }
+            Dialog::Import(plan) => {
+                import_preview(ui, plan);
+                // Nothing that HostCon can open: only the reasons are left to read.
+                (!plan.hosts.is_empty()).then_some(text::IMPORT_CONFIRM)
+            }
         };
         ui.add_space(10.0);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -453,6 +481,90 @@ fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
     if modal.should_close() && actions.is_empty() {
         actions.push(Action::CancelDialog);
     }
+}
+
+/// What an import will add: counts first, the list of connections under «Dettagli».
+fn import_preview(ui: &mut egui::Ui, plan: &Plan) {
+    let mremoteng = plan.source == Source::MRemoteNg;
+    ui.heading(text::import_title(mremoteng));
+    ui.add_space(6.0);
+    ui.label(text::import_hosts(
+        plan.count(Protocol::Rdp),
+        plan.count(Protocol::Ssh),
+    ));
+    ui.label(text::import_folders(
+        plan.folders.len(),
+        mremoteng.then_some(text::IMPORT_FOLDER),
+    ));
+    let logins = plan.logins();
+    if logins > 0 {
+        ui.label(text::import_profiles(logins));
+    }
+    let warn = ui.visuals().warn_fg_color;
+    if plan.protected {
+        ui.label(RichText::new(text::IMPORT_PROTECTED).color(warn));
+    }
+    let without = plan.users_without_password();
+    if without > 0 {
+        ui.label(RichText::new(text::import_users_without_password(without)).color(warn));
+    }
+    if !plan.skipped.is_empty() {
+        ui.label(RichText::new(text::import_skipped(plan.skipped.len())).weak());
+    }
+    ui.add_space(4.0);
+    egui::CollapsingHeader::new(text::IMPORT_DETAILS)
+        .default_open(false)
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(220.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for planned in &plan.hosts {
+                        let host = &planned.host;
+                        let place = planned_path(plan, planned.folder);
+                        let line = if place.is_empty() {
+                            format!(
+                                "{} {} — {}",
+                                text::protocol(host.protocol),
+                                host.name,
+                                host.address
+                            )
+                        } else {
+                            format!(
+                                "{} {} — {}  ({place})",
+                                text::protocol(host.protocol),
+                                host.name,
+                                host.address
+                            )
+                        };
+                        ui.add(egui::Label::new(line).truncate());
+                    }
+                    for skipped in &plan.skipped {
+                        let line = format!(
+                            "{} — {}",
+                            skipped.name,
+                            text::import_skip_reason(&skipped.reason)
+                        );
+                        ui.add(egui::Label::new(RichText::new(line).weak()).truncate());
+                    }
+                });
+        });
+}
+
+/// The folders of an import above `folder`, outermost first.
+fn planned_path(plan: &Plan, mut folder: Option<usize>) -> String {
+    let mut names = Vec::new();
+    // A malformed plan could loop: never walk more steps than there are folders.
+    for _ in 0..plan.folders.len() {
+        let Some(index) = folder else { break };
+        let Some(planned) = plan.folders.get(index) else {
+            break;
+        };
+        names.push(planned.name.as_str());
+        folder = planned.parent;
+    }
+    names.reverse();
+    names.join(" / ")
 }
 
 fn host_form(ui: &mut egui::Ui, catalog: &Catalog, profiles: &[Profile], form: &mut HostForm) {

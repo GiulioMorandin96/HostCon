@@ -30,16 +30,28 @@ windows = { version = "0.101", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Ole",
     "Win32_System_Variant",
+    "Win32_UI_Controls_Dialogs",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_TextServices",
     "Win32_UI_WindowsAndMessaging",
 ] }
 # The `implement`/`interface` macros of the RDP event sink need it by name (same crate family).
 windows-core = "0.101"
+# Import from mRemoteNG: reads confCons.xml (read-only XML tree, no dependencies)…
+roxmltree = "0.21.2"
+# …and its passwords: AES-GCM with a key from PBKDF2-SHA1 (since mRemoteNG 1.76), AES-CBC
+# with an MD5 key (older files). Pure Rust, only to read: HostCon never encrypts with these.
+aes-gcm = "0.11.1"
+cbc = "0.2.1"
+aes = "0.9.4"
+pbkdf2 = "0.13.0"
+sha1 = "0.11.0"
+md-5 = "0.11.0"
+base64 = "0.23.1"
 
 [lints.rust]
 # Denied everywhere except the modules that declare it (`secrets`, `askpass`,
-# `session::rdp_embedded`, `session::terminal`).
+# `session::rdp_embedded`, `session::terminal`, `file_dialog`).
 unsafe_code = "deny"
 
 [profile.release]

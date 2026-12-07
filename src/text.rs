@@ -58,6 +58,109 @@ pub const PASSWORD_KEEP_HINT: &str = "vuota = resta quella salvata";
 pub const INHERIT_CREDENTIAL: &str = "(dalla cartella)";
 pub const NO_CREDENTIAL: &str = "(nessuno)";
 
+pub const IMPORT: &str = "Importa…";
+pub const IMPORT_CONFIRM: &str = "Importa";
+pub const IMPORT_READING: &str = "Lettura del file…";
+/// Folder that receives an mRemoteNG import.
+pub const IMPORT_FOLDER: &str = "mRemoteNG";
+pub const IMPORT_NO_NAME: &str = "Senza nome";
+pub const IMPORT_DETAILS: &str = "Dettagli";
+pub const IMPORT_PICK_TITLE: &str = "Importa connessioni";
+pub const IMPORT_FILTER: &str = "mRemoteNG o Desktop remoto (*.xml; *.rdp)";
+pub const IMPORT_PROTECTED: &str = "Il file è protetto da una password personalizzata: le \
+     password non si possono leggere. Le connessioni si importano senza.";
+
+pub fn import_title(mremoteng: bool) -> &'static str {
+    if mremoteng {
+        "Importa da mRemoteNG"
+    } else {
+        "Importa file .rdp"
+    }
+}
+
+pub fn import_hosts(rdp: usize, ssh: usize) -> String {
+    format!("Connessioni: {} ({rdp} RDP, {ssh} SSH)", rdp + ssh)
+}
+
+pub fn import_folders(folders: usize, into: Option<&str>) -> String {
+    match into {
+        Some(into) => format!("Cartelle: {folders}, dentro una nuova cartella «{into}»"),
+        None => "Le connessioni vanno in cima, fuori dalle cartelle.".to_owned(),
+    }
+}
+
+pub fn import_profiles(profiles: usize) -> String {
+    format!(
+        "Profili di credenziali: {profiles} (utente e password, nell'archivio di Windows; \
+         uno già uguale si riusa)"
+    )
+}
+
+pub fn import_users_without_password(count: usize) -> String {
+    if count == 1 {
+        return "1 connessione RDP ha un utente ma nessuna password leggibile: dopo \
+                l'importazione assegnale un profilo."
+            .to_owned();
+    }
+    format!(
+        "{count} connessioni RDP hanno un utente ma nessuna password leggibile: dopo \
+         l'importazione assegna loro un profilo."
+    )
+}
+
+pub fn import_skipped(count: usize) -> String {
+    format!("Non importate: {count} (protocollo che HostCon non apre, o senza indirizzo)")
+}
+
+pub fn import_skip_reason(reason: &crate::import::SkipReason) -> String {
+    match reason {
+        crate::import::SkipReason::Protocol(name) => format!("protocollo {name}"),
+        crate::import::SkipReason::NoAddress => "senza indirizzo".to_owned(),
+    }
+}
+
+pub fn import_done(summary: &crate::import::Summary) -> String {
+    let place = summary
+        .folder
+        .as_deref()
+        .map(|f| format!(" nella cartella «{f}»"))
+        .unwrap_or_default();
+    format!(
+        "Importate {} connessioni{place}; profili creati: {}.",
+        summary.hosts, summary.profiles
+    )
+}
+
+pub fn import_failed(error: &crate::import::ImportError) -> String {
+    use crate::import::ImportError;
+    let why = match error {
+        ImportError::Read { file, error } => format!("impossibile leggere {file} ({error})."),
+        ImportError::NotMRemoteNg { file, .. } => {
+            format!("{file} non è un file di connessioni di mRemoteNG.")
+        }
+        ImportError::Encrypted { file } => format!(
+            "{file} è cifrato per intero con una password personalizzata: in mRemoteNG togli \
+             la cifratura completa del file, poi riprova."
+        ),
+        ImportError::NotRdp { file } => format!("{file} non contiene un indirizzo."),
+        ImportError::UnknownKind { file } => {
+            format!("{file}: si importano solo confCons.xml di mRemoteNG e file .rdp.")
+        }
+        ImportError::Empty => "nel file non c'è niente da importare.".to_owned(),
+        ImportError::Thread(error) => format!("impossibile avviare la lettura ({error})."),
+    };
+    format!("Importazione non riuscita: {why}")
+}
+
+pub fn import_apply_failed(error: &crate::import::ApplyError) -> String {
+    use crate::import::ApplyError;
+    let why = match error {
+        ApplyError::Secrets(error) => secrets_error(error),
+        ApplyError::Model(error) => model_error(error),
+    };
+    format!("Importazione interrotta: {why}")
+}
+
 pub const EMPTY_CATALOG: &str =
     "Nessuna connessione salvata.\nAggiungine una con «+ Nuova connessione».";
 pub const EMPTY_SEARCH: &str = "Nessuna connessione corrisponde alla ricerca.";

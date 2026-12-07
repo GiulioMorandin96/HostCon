@@ -4,6 +4,7 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+- Importazione da mRemoteNG e da file `.rdp`: «Importa…» sotto le cartelle (o trascinando i file sulla finestra) mostra prima un'anteprima di cosa entrerà, poi aggiunge le connessioni. Da mRemoteNG arrivano cartelle, host RDP e SSH, porte, note, preferiti e utenti, in una nuova cartella «mRemoteNG»; le password, se il file usa la protezione di serie di mRemoteNG, diventano profili di credenziali nell'archivio di Windows. Gli altri protocolli e le password non leggibili si segnalano nell'anteprima (#11).
 - Connessione SSH nella scheda: doppio clic (o «Connetti») su un host SSH apre un terminale dentro HostCon, in una scheda; più terminali insieme. Il terminale segue la dimensione della finestra, la rotellina scorre all'indietro, si seleziona col mouse e si copia con Ctrl+C (senza selezione Ctrl+C interrompe), Ctrl+V incolla. Tastiera italiana completa, AltGr compreso; con il terminale davanti Ctrl+Q e Ctrl+K vanno al programma. Se la connessione cade, la scheda mostra il messaggio di SSH e offre «Riconnetti»; con `exit` la scheda si chiude. «Apri in finestra esterna» (menu della connessione o barra della scheda) usa ancora Windows Terminal (#10).
 - Copia e incolla usano gli appunti di Windows anche nei campi di testo (#24).
 - Prova tecnica del terminale dentro una scheda (SSH e riga di comando): funziona, si costruisce nella prossima versione. Nessun cambiamento nell'app (#9).
