@@ -4,6 +4,7 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+- Connessione RDP: doppio clic (o «Connetti») su un host RDP apre Desktop remoto di Windows in una finestra a parte, già con utente e password del profilo. In «Avanzate»: finestra o schermo intero, tutti gli schermi, appunti, gateway, e «Usa sempre il profilo» per togliere la password che Windows avesse già salvato per quell'host. Nessuna password su file: il file `.rdp` temporaneo non la contiene e si cancella alla chiusura (#5).
 - Profili di credenziali («Credenziali», in basso a sinistra): nome, utente e password riusabili, salvati nell'archivio credenziali di Windows e mai su file. Una connessione sceglie un profilo oppure lo prende dalla cartella; eliminare un profilo dice prima quante connessioni lo usano (#4).
 - Dashboard: all'avvio si vedono le connessioni salvate, a riquadri; a sinistra «Tutte», «Preferiti» e le cartelle. Si creano, modificano, duplicano, spostano ed eliminano connessioni e cartelle (tasto destro), si cerca con Ctrl+K e Invio apre il primo risultato. Il doppio clic apre una scheda, per ora segnaposto (#3).
 - Le connessioni (cartelle, host, preferiti) hanno un formato e si salvano in `%APPDATA%\HostCon\connections.toml`, con copia di riserva; nessuna password nel file (#2).

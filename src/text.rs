@@ -3,6 +3,7 @@
 
 use crate::model::{ModelError, Protocol};
 use crate::secrets::SecretsError;
+use crate::session::SessionError;
 
 pub const DASHBOARD: &str = "Dashboard";
 pub const SEARCH_HINT: &str = "Cerca… (Ctrl+K)";
@@ -143,4 +144,31 @@ pub fn secrets_error(error: &SecretsError) -> String {
             format!("L'archivio credenziali di Windows ha risposto con l'errore {code:#010x}.")
         }
     }
+}
+
+pub const RDP_WINDOWED: &str = "In una finestra (non a schermo intero)";
+pub const RDP_ALL_SCREENS: &str = "Su tutti gli schermi";
+pub const RDP_CLIPBOARD: &str = "Appunti condivisi";
+pub const RDP_REPLACE_SAVED: &str = "Usa sempre il profilo";
+pub const RDP_REPLACE_SAVED_HINT: &str = "Se Windows ha già una password salvata per questo host (per esempio con «Ricorda credenziali»), HostCon la toglie da Gestione credenziali e usa quella del profilo. La password tolta non si recupera.";
+pub const FIELD_GATEWAY: &str = "Gateway";
+pub const GATEWAY_HINT: &str = "nessuno";
+
+pub fn profile_not_here(name: &str) -> String {
+    format!("Il profilo «{name}» non è in questo PC: Desktop remoto chiederà utente e password.")
+}
+
+pub fn credentials_already_saved(host: &str) -> String {
+    format!(
+        "{host}: Windows ha già credenziali salvate per questo host e Desktop remoto usa quelle, non il profilo. Per usare il profilo, attiva «{RDP_REPLACE_SAVED}» in «{ADVANCED}» della connessione."
+    )
+}
+
+pub fn session_failed(host: &str, error: &SessionError) -> String {
+    let reason = match error {
+        SessionError::Credential(error) => secrets_error(error),
+        SessionError::File(error) => format!("impossibile scrivere il file temporaneo ({error})."),
+        SessionError::Start(error) => format!("impossibile avviare Desktop remoto ({error})."),
+    };
+    format!("{host}: {reason}")
 }
