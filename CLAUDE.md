@@ -11,7 +11,7 @@ Repository: `GiulioMorandin96/HostCon` (privato). Cartella di lavoro: `D:\HostCo
 - **Nessun segreto su file.** Password, chiavi e token stanno solo nell'archivio credenziali di Windows. Mai in `connections.toml`, `settings.toml`, log, messaggi di errore, righe di comando visibili, test, Issue o PR. I file `.rdp` temporanei non contengono password e si cancellano dopo l'uso.
 - **Motori di sistema, non riscritture.** RDP usa il motore Microsoft (`mstsc.exe` o il controllo ActiveX), SSH usa l'OpenSSH di Windows. Non scrivere un client di protocollo da zero senza un ADR che lo decida.
 - **La via di riserva resta.** «Apri in finestra esterna» (`mstsc`, terminale esterno) deve funzionare sempre, anche quando esiste la versione incorporata.
-- **Licenze.** Ammesse: MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0 (non modificata), Unicode. Vietate: GPL, AGPL, LGPL collegata staticamente. Se cambiano le dipendenze, `cargo deny check` deve passare.
+- **Licenze.** Ammesse: MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0 (non modificata), Unicode, BSL-1.0, e per i font OFL-1.1 e Ubuntu Font. L'elenco che fa testo è `deny.toml`. Vietate: GPL, AGPL, LGPL collegata staticamente. Se cambiano le dipendenze, `cargo deny check` deve passare.
 - **[DA VERIFICARE]** nei documenti significa: ipotesi da confermare con una prova. Scrivi codice che renda facile cambiare quel dettaglio; quando la prova conferma o smentisce, aggiorna il documento e togli il marcatore.
 - Non rimuovere funzionalità o documentazione esistente senza chiedere.
 

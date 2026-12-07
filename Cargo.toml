@@ -1,0 +1,21 @@
+[package]
+name = "hostcon"
+version = "0.1.0"
+edition = "2024"
+description = "Minimal remote connection manager for Windows (RDP, SSH)"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[dependencies]
+# glow (OpenGL) instead of the default wgpu renderer: far less memory at rest.
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
