@@ -29,7 +29,14 @@ pub fn draw(app: &mut HostConApp, root: &mut egui::Ui) -> Vec<Action> {
 
     if let Some(error) = &app.error {
         egui::Panel::bottom("problem").show(root, |ui| {
-            ui.colored_label(ui.visuals().error_fg_color, error);
+            ui.horizontal(|ui| {
+                if ui.small_button("×").on_hover_text(text::CLOSE).clicked() {
+                    actions.push(Action::DismissNotice);
+                }
+                ui.add(egui::Label::new(
+                    RichText::new(error).color(ui.visuals().error_fg_color),
+                ));
+            });
         });
     }
 
@@ -461,6 +468,28 @@ fn host_form(ui: &mut egui::Ui, catalog: &Catalog, profiles: &[Profile], form: &
                 ui.label("");
                 ui.checkbox(&mut form.favorite, text::FIELD_FAVORITE);
                 ui.end_row();
+
+                if form.protocol == Protocol::Rdp {
+                    ui.label("");
+                    ui.vertical(|ui| {
+                        ui.checkbox(&mut form.rdp.windowed, text::RDP_WINDOWED);
+                        ui.add_enabled(
+                            !form.rdp.windowed,
+                            egui::Checkbox::new(&mut form.rdp.all_screens, text::RDP_ALL_SCREENS),
+                        );
+                        ui.checkbox(&mut form.rdp.clipboard, text::RDP_CLIPBOARD);
+                    });
+                    ui.end_row();
+
+                    let label = ui.label(text::FIELD_GATEWAY);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut form.gateway)
+                            .hint_text(text::GATEWAY_HINT)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(label.id);
+                    ui.end_row();
+                }
             });
     });
     form_error(ui, form.error.as_deref());

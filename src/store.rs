@@ -243,6 +243,42 @@ mod tests {
     }
 
     #[test]
+    fn rdp_options_are_saved_only_when_changed_and_older_files_still_load() {
+        let mut catalog = sample();
+        let text = toml::to_string_pretty(&catalog).unwrap();
+        assert!(!text.contains("[hosts.rdp]"), "{text}");
+
+        let mut dc = catalog.hosts()[0].clone();
+        dc.rdp.windowed = true;
+        dc.rdp.clipboard = false;
+        dc.rdp.gateway = Some("gw.example.test".into());
+        catalog.update_host(dc).unwrap();
+        let dir = TempDir::new("rdp-options");
+        save(&dir.file(), &catalog).unwrap();
+        let text = fs::read_to_string(dir.file()).unwrap();
+        assert!(
+            text.contains("windowed = true") && !text.contains("all_screens"),
+            "{text}"
+        );
+        assert_eq!(load(&dir.file()).unwrap(), catalog);
+
+        // A file written before the RDP options existed (same format version).
+        fs::write(
+            dir.file(),
+            "version = 1
+[[hosts]]
+id = 1
+name = \"srv\"
+address = \"h\"
+protocol = \"rdp\"
+",
+        )
+        .unwrap();
+        let old = load(&dir.file()).unwrap();
+        assert_eq!(old.hosts()[0].rdp, crate::model::RdpOptions::default());
+    }
+
+    #[test]
     fn an_inconsistent_file_is_refused() {
         let dir = TempDir::new("inconsistent");
         fs::write(

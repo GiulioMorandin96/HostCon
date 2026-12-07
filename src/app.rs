@@ -1,13 +1,14 @@
 //! Application state and the actions that change it.
 //! Drawing lives in `ui`: it reads this state and returns `Action`s, applied here.
-//! Sessions are placeholders for now: real connections come with the next milestones.
+//! RDP hosts open in an external `mstsc` window; SSH tabs are still placeholders.
 
 use std::path::PathBuf;
 
 use eframe::egui;
 
-use crate::model::{Catalog, Host, Id, Protocol};
+use crate::model::{Catalog, Host, Id, Protocol, RdpOptions};
 use crate::secrets::{self, MemoryVault, Profile, Vault, WindowsVault};
+use crate::session::{ExternalLauncher, Launcher, Login, Notice, RdpJob, Recorder};
 use crate::view::Filter;
 use crate::{store, text, ui};
 
@@ -36,6 +37,9 @@ pub struct HostForm {
     pub credential: String,
     pub notes: String,
     pub favorite: bool,
+    /// Used only when the protocol is RDP; kept while switching protocol in the form.
+    pub rdp: RdpOptions,
+    pub gateway: String,
     pub error: Option<String>,
 }
 
@@ -55,6 +59,8 @@ impl HostForm {
             credential: host.credential.clone().unwrap_or_default(),
             notes: host.notes.clone(),
             favorite: host.favorite,
+            rdp: host.rdp.clone(),
+            gateway: host.rdp.gateway.clone().unwrap_or_default(),
             error: None,
         }
     }
@@ -75,6 +81,12 @@ impl HostForm {
         host.credential = Some(self.credential.trim().to_owned()).filter(|c| !c.is_empty());
         host.notes = self.notes.trim().to_owned();
         host.favorite = self.favorite;
+        if self.protocol == Protocol::Rdp {
+            host.rdp = RdpOptions {
+                gateway: Some(self.gateway.clone()),
+                ..self.rdp.clone()
+            };
+        }
         Ok(host)
     }
 }
@@ -133,6 +145,7 @@ pub enum Action {
     NewProfile,
     EditProfile(String),
     AskDeleteProfile(String),
+    DismissNotice,
     ConfirmDialog,
     CancelDialog,
 }
@@ -141,7 +154,7 @@ pub struct HostConApp {
     pub catalog: Catalog,
     /// Where the catalog is saved; `None` when it must not be written (load failed, tests).
     path: Option<PathBuf>,
-    /// A problem to show at the bottom of the window.
+    /// A problem or a notice to show at the bottom of the window.
     pub error: Option<String>,
     pub filter: Filter,
     pub search: String,
@@ -154,6 +167,9 @@ pub struct HostConApp {
     vault: Box<dyn Vault>,
     /// Credential profiles as last read from the vault (never the passwords).
     pub profiles: Vec<Profile>,
+    launcher: Box<dyn Launcher>,
+    /// Whether the launcher already knows how to wake the interface.
+    waker_set: bool,
 }
 
 impl HostConApp {
@@ -161,16 +177,26 @@ impl HostConApp {
     /// the file on disk is left untouched.
     pub fn load() -> Self {
         match store::default_path().and_then(|path| store::load(&path).map(|c| (c, path))) {
-            Ok((catalog, path)) => {
-                Self::with_catalog(catalog, Some(path)).with_vault(Box::new(WindowsVault))
-            }
+            Ok((catalog, path)) => Self::with_catalog(catalog, Some(path)).on_this_pc(),
             Err(error) => {
-                let mut app =
-                    Self::with_catalog(Catalog::default(), None).with_vault(Box::new(WindowsVault));
+                let mut app = Self::with_catalog(Catalog::default(), None).on_this_pc();
                 app.error = Some(text::load_failed(&error.to_string()));
                 app
             }
         }
+    }
+
+    /// The real credential store and real `mstsc`.
+    fn on_this_pc(self) -> Self {
+        self.with_vault(Box::new(WindowsVault))
+            .with_launcher(Box::new(ExternalLauncher::default()))
+    }
+
+    /// Opens sessions with the given launcher instead of only recording them.
+    pub fn with_launcher(mut self, launcher: Box<dyn Launcher>) -> Self {
+        self.launcher = launcher;
+        self.waker_set = false;
+        self
     }
 
     /// Uses the given credential store instead of the in-memory one.
@@ -189,7 +215,8 @@ impl HostConApp {
         }
     }
 
-    /// Starts with credential profiles kept in memory only; see `with_vault`.
+    /// Starts with credential profiles kept in memory only and sessions only recorded;
+    /// see `with_vault` and `with_launcher`.
     pub fn with_catalog(catalog: Catalog, path: Option<PathBuf>) -> Self {
         Self {
             catalog,
@@ -203,6 +230,8 @@ impl HostConApp {
             dialog: None,
             vault: Box::new(MemoryVault::default()),
             profiles: Vec::new(),
+            launcher: Box::new(Recorder::default()),
+            waker_set: false,
         }
     }
 
@@ -299,6 +328,7 @@ impl HostConApp {
                 }
             }
             Action::AskDeleteProfile(name) => self.dialog = Some(Dialog::DeleteProfile(name)),
+            Action::DismissNotice => self.error = None,
             // Leaving a profile dialog goes back to the list of profiles.
             Action::CancelDialog => {
                 self.dialog = match self.dialog.take() {
@@ -310,7 +340,12 @@ impl HostConApp {
     }
 
     fn open_host(&mut self, id: Id) {
-        if let Some(index) = self.tabs.iter().position(|t| t.host == id) {
+        if let Some(host) = self.catalog.host(id)
+            && host.protocol == Protocol::Rdp
+        {
+            let host = host.clone();
+            self.open_rdp_external(host);
+        } else if let Some(index) = self.tabs.iter().position(|t| t.host == id) {
             self.active = Some(index);
         } else if let Some(host) = self.catalog.host(id) {
             self.tabs.push(SessionTab {
@@ -318,6 +353,41 @@ impl HostConApp {
                 title: host.name.clone(),
             });
             self.active = Some(self.tabs.len() - 1);
+        }
+    }
+
+    /// Hands the host to `mstsc` with the user and password of its profile, if it has one.
+    fn open_rdp_external(&mut self, host: Host) {
+        let mut login = None;
+        if let Some(name) = self.catalog.effective_credential(host.id) {
+            let profile = self
+                .profiles
+                .iter()
+                .find(|p| p.name.to_lowercase() == name.to_lowercase());
+            match profile.map(|p| (p, self.vault.password(&p.name))) {
+                Some((profile, Ok(password))) => {
+                    login = Some(Login {
+                        user: profile.user.clone(),
+                        password,
+                    });
+                }
+                // mstsc still opens and asks for the credentials itself.
+                Some((_, Err(error))) => {
+                    self.error = Some(text::profiles_failed(&text::secrets_error(&error)));
+                }
+                None => self.error = Some(text::profile_not_here(name)),
+            }
+        }
+        self.launcher.open_rdp(RdpJob { host, login });
+    }
+
+    /// Picks up what the session threads had to say.
+    fn collect_notices(&mut self) {
+        for notice in self.launcher.notices() {
+            self.error = Some(match notice {
+                Notice::Failed { host, error } => text::session_failed(&host, &error),
+                Notice::AlreadySaved { host } => text::credentials_already_saved(&host),
+            });
         }
     }
 
@@ -465,6 +535,20 @@ impl HostConApp {
 
 impl eframe::App for HostConApp {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.frame(root);
+    }
+}
+
+impl HostConApp {
+    /// One frame: news from the sessions, then drawing, then the user's actions.
+    pub fn frame(&mut self, root: &mut egui::Ui) {
+        if !self.waker_set {
+            let ctx = root.ctx().clone();
+            self.launcher
+                .set_waker(Box::new(move || ctx.request_repaint()));
+            self.waker_set = true;
+        }
+        self.collect_notices();
         for action in ui::draw(self, root) {
             self.apply(action);
         }
@@ -486,6 +570,8 @@ mod tests {
         };
         form.name = name.to_owned();
         form.address = address.to_owned();
+        // SSH: its tabs open inside the window; RDP goes to mstsc, see below.
+        form.protocol = Protocol::Ssh;
         app.apply(Action::ConfirmDialog);
         assert!(app.dialog.is_none(), "dialog still open");
         app.catalog.hosts().last().unwrap().id
@@ -666,6 +752,66 @@ mod tests {
         form.credential.clear();
         app.apply(Action::ConfirmDialog);
         assert_eq!(app.catalog.effective_credential(host), None);
+    }
+
+    #[test]
+    fn an_rdp_host_goes_to_mstsc_with_the_login_of_its_folder_profile() {
+        let recorder = Recorder::default();
+        let mut app = app().with_launcher(Box::new(recorder.clone()));
+        app.apply(Action::NewProfile);
+        save_profile(&mut app, "Admin", r"LAB\admin", "pw-1");
+        app.apply(Action::CancelDialog);
+
+        let folder = app.catalog.add_folder("Clienti", None).unwrap();
+        app.catalog
+            .set_folder_credential(folder, Some("Admin".into()))
+            .unwrap();
+        let mut host = Host::new("srv", "srv.lab.test", Protocol::Rdp);
+        host.folder = Some(folder);
+        let id = app.catalog.add_host(host).unwrap();
+
+        app.apply(Action::OpenHost(id));
+        // No tab: the session is in its own window.
+        assert!(app.tabs.is_empty() && app.active.is_none());
+        let jobs = recorder.jobs.lock().unwrap();
+        let login = jobs[0].login.as_ref().unwrap();
+        assert_eq!(jobs[0].host.address, "srv.lab.test");
+        assert_eq!(
+            (login.user.as_str(), login.password.as_str()),
+            (r"LAB\admin", "pw-1")
+        );
+    }
+
+    #[test]
+    fn a_profile_missing_on_this_pc_still_opens_mstsc_and_says_so() {
+        let recorder = Recorder::default();
+        let mut app = app().with_launcher(Box::new(recorder.clone()));
+        let mut host = Host::new("srv", "h", Protocol::Rdp);
+        host.credential = Some("Altro PC".into());
+        let id = app.catalog.add_host(host).unwrap();
+
+        app.apply(Action::OpenHost(id));
+        assert!(recorder.jobs.lock().unwrap()[0].login.is_none());
+        assert!(app.error.as_deref().unwrap().contains("Altro PC"));
+        app.apply(Action::DismissNotice);
+        assert!(app.error.is_none());
+    }
+
+    #[test]
+    fn rdp_options_go_through_the_form() {
+        let mut app = app();
+        app.apply(Action::NewHost);
+        let Some(Dialog::Host(form)) = &mut app.dialog else {
+            panic!("no dialog");
+        };
+        form.name = "srv".into();
+        form.address = "h".into();
+        form.rdp.windowed = true;
+        form.gateway = " gw.lab.test ".into();
+        app.apply(Action::ConfirmDialog);
+        let rdp = &app.catalog.hosts()[0].rdp;
+        assert!(rdp.windowed && rdp.clipboard);
+        assert_eq!(rdp.gateway.as_deref(), Some("gw.lab.test"));
     }
 
     #[test]

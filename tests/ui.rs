@@ -6,22 +6,15 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use hostcon::app::HostConApp;
 use hostcon::model::{Catalog, Host, Protocol};
+use hostcon::text;
 use hostcon::view::Filter;
-use hostcon::{text, ui};
 
 fn harness(catalog: Catalog) -> Harness<'static, HostConApp> {
     let app = HostConApp::with_catalog(catalog, None);
     let mut harness = Harness::builder()
         .with_step_dt(0.05)
         .with_size(egui::vec2(1000.0, 640.0))
-        .build_ui_state(
-            |root, app: &mut HostConApp| {
-                for action in ui::draw(app, root) {
-                    app.apply(action);
-                }
-            },
-            app,
-        );
+        .build_ui_state(|root, app: &mut HostConApp| app.frame(root), app);
     harness.run();
     harness
 }

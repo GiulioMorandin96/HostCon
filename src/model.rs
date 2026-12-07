@@ -61,10 +61,52 @@ pub struct Host {
     pub favorite: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
+    /// Only used by RDP hosts. Absent in the file when every option is the default.
+    #[serde(default, skip_serializing_if = "RdpOptions::is_default")]
+    pub rdp: RdpOptions,
+}
+
+/// The few RDP options worth choosing per host; everything else is left to `mstsc`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RdpOptions {
+    /// In a window instead of full screen.
+    #[serde(skip_serializing_if = "is_false")]
+    pub windowed: bool,
+    /// Full screen across every monitor.
+    #[serde(skip_serializing_if = "is_false")]
+    pub all_screens: bool,
+    /// Copy and paste between this PC and the remote one.
+    #[serde(skip_serializing_if = "is_true")]
+    pub clipboard: bool,
+    /// Remote Desktop Gateway, e.g. `gw.example.com`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gateway: Option<String>,
+}
+
+impl Default for RdpOptions {
+    fn default() -> Self {
+        Self {
+            windowed: false,
+            all_screens: false,
+            clipboard: true,
+            gateway: None,
+        }
+    }
+}
+
+impl RdpOptions {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 impl Host {
@@ -80,6 +122,7 @@ impl Host {
             credential: None,
             favorite: false,
             notes: String::new(),
+            rdp: RdpOptions::default(),
         }
     }
 
@@ -333,6 +376,12 @@ impl Catalog {
             return Err(ModelError::EmptyAddress);
         }
         host.credential = host.credential.take().filter(|c| !c.trim().is_empty());
+        host.rdp.gateway = host
+            .rdp
+            .gateway
+            .take()
+            .map(|g| g.trim().to_owned())
+            .filter(|g| !g.is_empty());
         self.require_folder(host.folder)
     }
 
