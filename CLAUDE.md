@@ -19,7 +19,7 @@ Repository: `GiulioMorandin96/HostCon` (privato). Cartella di lavoro: `D:\HostCo
 
 - Rust stable, edizione 2024. `cargo fmt` e `cargo clippy -D warnings` puliti prima di ogni commit.
 - Solo Windows 10/11 a 64 bit: niente codice o astrazioni per altri sistemi.
-- `model` e `store` non dipendono da egui né dalle API di Windows e hanno test unitari. Il codice `unsafe` e COM sta solo nei moduli che lo dichiarano (oggi `session/rdp_embedded`), con un commento `// SAFETY:` per ogni blocco.
+- `model` e `store` non dipendono da egui né dalle API di Windows e hanno test unitari. Il codice `unsafe` e COM sta solo nei moduli che lo dichiarano (oggi `secrets`; poi `session/rdp_embedded`), con un commento `// SAFETY:` per ogni blocco.
 - Errori con `thiserror` nei moduli, `anyhow` solo in `main`. Niente `unwrap()`/`expect()` fuori dai test, salvo invarianti spiegate in un commento.
 - Niente runtime asincrono finché un ADR non lo introduce: lavori lunghi su thread, con canali verso l'interfaccia. L'interfaccia non si blocca mai su rete o disco.
 - Nomi, commenti e commit in inglese. Testi mostrati all'utente e documentazione in italiano. I testi dell'interfaccia stanno in un solo modulo, non sparsi nel codice.

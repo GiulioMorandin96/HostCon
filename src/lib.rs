@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod model;
+pub mod secrets;
 pub mod store;
 pub mod text;
 pub mod ui;

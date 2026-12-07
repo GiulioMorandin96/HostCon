@@ -187,3 +187,43 @@ fn ctrl_k_searches_and_enter_opens_the_first_result() {
     assert_eq!(app.tabs.len(), 1);
     assert_eq!(app.tabs[0].title, "web-01");
 }
+
+#[test]
+fn a_credential_profile_is_created_and_the_password_is_never_shown() {
+    let mut harness = harness(Catalog::default());
+    harness.get_by_label(text::PROFILES).click();
+    harness.run();
+    harness.get_by_label(text::NO_PROFILES);
+    harness.get_by_label(text::NEW_PROFILE).click();
+    harness.run();
+
+    for (role, field, typed) in [
+        (Role::TextInput, text::FIELD_NAME, "Admin lab"),
+        (Role::TextInput, text::FIELD_USER, r"LAB\admin"),
+        (Role::PasswordInput, text::FIELD_PASSWORD, "segreto-123"),
+    ] {
+        harness.get_by_role_and_label(role, field).click();
+        harness.run();
+        harness.get_by_role_and_label(role, field).type_text(typed);
+        harness.run();
+    }
+    assert!(harness.query_by_label_contains("segreto-123").is_none());
+    harness.get_by_label(text::SAVE).click();
+    harness.run();
+
+    // Back on the list, with the new profile and its user.
+    harness.get_by_label("Admin lab");
+    harness.get_by_label(r"LAB\admin");
+    assert_eq!(harness.state().profiles.len(), 1);
+
+    harness.get_by_label(text::DELETE).click();
+    harness.run();
+    harness.get_by_label_contains("Eliminare il profilo «Admin lab»?");
+    harness.get_by_label(text::DELETE).click();
+    harness.run();
+    assert!(harness.state().profiles.is_empty());
+
+    harness.get_by_label(text::CLOSE).click();
+    harness.run();
+    assert!(harness.state().dialog.is_none());
+}
