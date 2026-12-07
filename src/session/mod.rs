@@ -389,17 +389,18 @@ fn run_ssh(job: SshJob) -> Result<(), SessionError> {
         .map_err(SessionError::StartTerminal)
 }
 
-/// Hands an `http(s)://` address to Explorer, which opens it in the default browser.
-/// Explorer, not `cmd /c start`: no shell reads the address, so `&` and `^` in it stay
-/// plain text. Its exit code says nothing useful, so only a failed start is an error.
+/// Hands an `http(s)://` address to the handler Windows has for it, the default browser,
+/// through `url.dll`. Not `cmd /c start`, where a shell would read `&` and `^`, and not
+/// `explorer.exe`, which drops addresses with a query (`?a=1`). Only web addresses get
+/// here: the handler would open a file path just as well.
 fn run_browser(url: &str) -> Result<(), SessionError> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(SessionError::Browser(std::io::Error::other(
             "not a web address",
         )));
     }
-    let explorer = Path::new(&windows_dir()).join("explorer.exe");
-    Command::new(explorer)
+    Command::new(system32().join("rundll32.exe"))
+        .arg("url.dll,FileProtocolHandler")
         .arg(url)
         .spawn()
         .and_then(|mut child| child.wait())
@@ -447,12 +448,9 @@ fn windows_terminal() -> Option<PathBuf> {
     std::fs::symlink_metadata(&wt).ok().map(|_| wt)
 }
 
-fn windows_dir() -> std::ffi::OsString {
-    std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())
-}
-
 fn system32() -> PathBuf {
-    Path::new(&windows_dir()).join("System32")
+    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    Path::new(&windows).join("System32")
 }
 
 /// The system copy of `mstsc.exe`, not whatever a `PATH` entry might offer.
@@ -504,7 +502,7 @@ mod tests {
     #[ignore = "opens the default browser"]
     fn a_web_page_opens_in_the_default_browser() {
         let mut host = Host::new("prova", "127.0.0.1", crate::model::Protocol::Web);
-        host.port = Some(8765);
+        host.port = Some(8766);
         host.web.http = true;
         host.web.path = Some("/admin?a=1&b=2".into());
         run_browser(&host.web_url()).unwrap();
