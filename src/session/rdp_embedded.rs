@@ -12,6 +12,9 @@ use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
 
 use windows::Win32::Foundation::{E_NOTIMPL, HMODULE, HWND};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
 use windows::Win32::System::Com::{
     DISPATCH_FLAGS, DISPATCH_METHOD, DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT, DISPPARAMS,
     EXCEPINFO, IConnectionPoint, IConnectionPointContainer, IDispatch, IDispatch_Impl, ITypeInfo,
@@ -113,6 +116,8 @@ impl IDispatch_Impl for EventSink_Impl {
                 reason: code,
                 extended: 0,
             },
+            5 => RdpEvent::FullScreen(true),
+            6 => RdpEvent::FullScreen(false),
             10 => RdpEvent::FatalError { code },
             _ => RdpEvent::Other,
         };
@@ -309,6 +314,26 @@ impl EmbeddedSession for RdpControl {
 
     fn full_screen(&mut self) {
         let _ = put(&self.control, "FullScreen", true.into());
+    }
+
+    fn screen(&self) -> Option<PixelRect> {
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `hwnd` is the live child window owned by `self`; `info` is a valid
+        // MONITORINFO with its size set, written by the call.
+        let found = unsafe {
+            let monitor = MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST);
+            GetMonitorInfoW(monitor, &mut info).as_bool()
+        };
+        let rect = info.rcMonitor;
+        found.then_some(PixelRect {
+            x: rect.left,
+            y: rect.top,
+            width: rect.right - rect.left,
+            height: rect.bottom - rect.top,
+        })
     }
 
     fn disconnect_text(&self, reason: i32) -> String {

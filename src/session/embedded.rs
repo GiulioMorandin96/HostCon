@@ -43,6 +43,8 @@ pub enum RdpEvent {
     FatalError {
         code: i32,
     },
+    /// The session went to the whole screen (`true`) or came back into the tab.
+    FullScreen(bool),
     /// Anything else: nothing to do, but the interface takes a look.
     Other,
 }
@@ -105,6 +107,8 @@ pub trait EmbeddedSession {
     fn resize_desktop(&mut self, size: DesktopSize) -> bool;
     /// Detaches the session to the whole screen; the control's bar brings it back.
     fn full_screen(&mut self);
+    /// The monitor the session is on, in pixels: its size when on the whole screen.
+    fn screen(&self) -> Option<PixelRect>;
     /// Readable explanation of a disconnection reason.
     fn disconnect_text(&self, reason: i32) -> String;
 }
@@ -121,6 +125,9 @@ impl EmbeddedSession for Idle {
         true
     }
     fn full_screen(&mut self) {}
+    fn screen(&self) -> Option<PixelRect> {
+        None
+    }
     fn disconnect_text(&self, reason: i32) -> String {
         format!("reason {reason}")
     }

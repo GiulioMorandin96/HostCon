@@ -43,6 +43,8 @@ pub struct SessionTab {
     desktop: Option<DesktopSize>,
     /// A new size waiting for the tab to stop changing.
     pending: Option<(DesktopSize, Instant)>,
+    /// Detached to the whole screen.
+    full_screen: bool,
 }
 
 impl SessionTab {
@@ -55,6 +57,7 @@ impl SessionTab {
             signed_in: false,
             desktop: None,
             pending: None,
+            full_screen: false,
         }
     }
 }
@@ -494,6 +497,7 @@ impl HostConApp {
         let started = self.start_embedded(&host);
         let tab = &mut self.tabs[index];
         tab.signed_in = false;
+        tab.full_screen = false;
         tab.desktop = None;
         tab.pending = None;
         match started {
@@ -541,6 +545,7 @@ impl HostConApp {
                         tab.ended =
                             Some(text::session_ended(&tab.title, &text::control_error(code)));
                     }
+                    RdpEvent::FullScreen(on) => tab.full_screen = on,
                     RdpEvent::Connecting | RdpEvent::Connected | RdpEvent::Other => {}
                 }
             }
@@ -563,7 +568,7 @@ impl HostConApp {
         } else {
             None
         };
-        let wanted = desktop_size(area, self.pixels_per_point);
+        let in_tab = desktop_size(area, self.pixels_per_point);
         let now = Instant::now();
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             let Some(session) = &mut tab.session else {
@@ -571,6 +576,12 @@ impl HostConApp {
             };
             let visible = shown == Some(index);
             session.place(visible.then_some(area));
+            // On the whole screen the control does not scale: the desktop takes the monitor's size.
+            let wanted = match (tab.full_screen, session.screen()) {
+                (true, Some(screen)) => desktop_size(screen, self.pixels_per_point),
+                _ => in_tab,
+            };
+            let visible = visible || tab.full_screen;
             if !visible || !tab.signed_in || tab.desktop == Some(wanted) {
                 continue;
             }
@@ -935,6 +946,14 @@ mod tests {
             true
         }
         fn full_screen(&mut self) {}
+        fn screen(&self) -> Option<PixelRect> {
+            Some(PixelRect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            })
+        }
         fn disconnect_text(&self, reason: i32) -> String {
             format!("motivo {reason}")
         }
@@ -1035,6 +1054,26 @@ mod tests {
         );
         tick(&mut app);
         assert_eq!(scripted.resized.lock().unwrap().len(), 1);
+
+        // On the whole screen the desktop takes the monitor's size, and back in the tab its own.
+        let settle = |app: &mut HostConApp| {
+            tick(app);
+            let (size, _) = app.tabs[0].pending.unwrap();
+            app.tabs[0].pending = Some((size, Instant::now() - RESIZE_DELAY));
+            tick(app);
+        };
+        scripted.send(RdpEvent::FullScreen(true));
+        settle(&mut app);
+        scripted.send(RdpEvent::FullScreen(false));
+        settle(&mut app);
+        let sizes: Vec<_> = scripted
+            .resized
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| (s.width, s.height))
+            .collect();
+        assert_eq!(sizes, [(800, 600), (1920, 1080), (800, 600)]);
     }
 
     #[test]
