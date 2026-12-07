@@ -35,7 +35,7 @@ Si può ospitare il controllo RDP di Microsoft (`MsTscAx`, il motore di `mstsc.e
 
 Serve una sessione vera con password, quindi una prova a mano:
 
-1. **L'immagine del desktop remoto** disegnata dentro la finestra.
+1. ~~L'immagine del desktop remoto disegnata dentro la finestra~~ ✅ verificato il 2026-12-07 verso un PC Windows 11 in rete locale: `OnConnected`, `OnLoginComplete`, desktop visibile nell'area sotto la barra di egui (credenziali prese da quelle salvate in Windows per quell'host; ~340 MB in debug a sessione aperta).
 2. **La password passata dal campo** (`ClearTextPassword`) senza che Windows la richieda di nuovo.
 3. **Tastiera e fuoco**: scrivere nella sessione, Alt+Tab, tasto Windows, Ctrl+Alt+Fine; tornare ai campi di egui con un clic.
 4. **Nascondi/mostra** (casella «Mostra sessione», che simula il cambio di scheda) a sessione aperta.
