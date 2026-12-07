@@ -460,11 +460,15 @@ pub fn session_failed(host: &str, error: &SessionError) -> String {
         SessionError::Credential(error) => secrets_error(error),
         SessionError::File(error) => format!("impossibile scrivere il file temporaneo ({error})."),
         SessionError::Start(error) => format!("impossibile avviare Desktop remoto ({error})."),
-        SessionError::SshMissing => "il client SSH di Windows non è installato. Si aggiunge da Impostazioni › Sistema › Funzionalità facoltative › «Client OpenSSH».".to_owned(),
-        SessionError::TelnetMissing => "il client Telnet di Windows non è installato. Si attiva da Pannello di controllo › Programmi › «Attiva o disattiva funzionalità di Windows» › «Client Telnet».".to_owned(),
-        SessionError::VncViewerMissing => format!("nessun visualizzatore VNC trovato. Installane uno (per esempio TightVNC o TigerVNC) oppure indica il programma in «{SETTINGS}» › «{SETTING_VNC_VIEWER}»."),
+        SessionError::SshMissing => SSH_MISSING.to_owned(),
+        SessionError::TelnetMissing => TELNET_MISSING.to_owned(),
+        SessionError::VncViewerMissing => format!(
+            "nessun visualizzatore VNC trovato. Installane uno (per esempio TightVNC o TigerVNC) oppure indica il programma in «{SETTINGS}» › «{SETTING_VNC_VIEWER}»."
+        ),
         SessionError::VncStart(error) => {
-            format!("impossibile avviare il visualizzatore VNC ({error}). Controlla il programma in «{SETTINGS}».")
+            format!(
+                "impossibile avviare il visualizzatore VNC ({error}). Controlla il programma in «{SETTINGS}»."
+            )
         }
         SessionError::BadValue(BadValue::Address) => {
             "l'indirizzo non può cominciare con «-» né contenere spazi.".to_owned()
@@ -503,6 +507,15 @@ pub fn quick_profile_title(host: &str) -> String {
     format!("Credenziali per «{host}»")
 }
 
+#[cfg(windows)]
+const SSH_MISSING: &str = "il client SSH di Windows non è installato. Si aggiunge da Impostazioni › Sistema › Funzionalità facoltative › «Client OpenSSH».";
+#[cfg(not(windows))]
+const SSH_MISSING: &str = "il client SSH di macOS (/usr/bin/ssh) non c'è.";
+#[cfg(windows)]
+const TELNET_MISSING: &str = "il client Telnet di Windows non è installato. Si attiva da Pannello di controllo › Programmi › «Attiva o disattiva funzionalità di Windows» › «Client Telnet».";
+#[cfg(not(windows))]
+const TELNET_MISSING: &str =
+    "macOS non ha un client Telnet. Se ne installa uno con Homebrew (brew install telnet).";
 #[cfg(test)]
 mod tests {
     use super::*;

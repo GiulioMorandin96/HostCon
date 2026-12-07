@@ -1,11 +1,11 @@
-//! HostCon as `SSH_ASKPASS`: when `ssh` needs an answer it starts `hostcon.exe <prompt>` and
+//! HostCon as `SSH_ASKPASS`: when `ssh` needs an answer it starts `hostcon <prompt>` and
 //! reads the answer from its standard output, through a pipe. A password prompt gets the
-//! password of the credential profile named in `HOSTCON_SSH_PROFILE` (read from the Windows
-//! credential store, never from a file or the command line). A yes/no question, such as
-//! trusting a new host key, is shown to the user as a Yes/No box: never answered alone.
-//! It does not open the main window.
+//! password of the credential profile named in `HOSTCON_SSH_PROFILE` (read from the credential
+//! store of the system, never from a file or the command line). A yes/no question, such as
+//! trusting a new host key, is shown to the user as a Yes/No box (a dialog of `osascript` on
+//! macOS): never answered alone. It does not open the main window.
 //!
-//! This module declares `unsafe`: it shows the Yes/No box with the Win32 API.
+//! This module declares `unsafe`: on Windows it shows the Yes/No box with the Win32 API.
 #![allow(unsafe_code)]
 
 use std::io::Write;
@@ -18,7 +18,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::HSTRING;
 
 use crate::secrets::{SystemVault, Vault};
-#[cfg(windows)]
 use crate::text;
 
 /// Names the credential profile whose password `ssh` may ask for. Holds no secret.
@@ -88,10 +87,22 @@ fn confirm(question: &str) -> bool {
     answer == IDYES
 }
 
-/// No dialog on macOS yet (Issue #58): the question is refused, never answered yes alone.
+/// The question in a dialog of macOS (`osascript`), with «No» as the default and as the
+/// answer when the dialog is closed. Question and title travel as arguments of the script,
+/// never inside its text, so nothing in them is read as AppleScript; they are the last two,
+/// whether or not osascript keeps the `--` that ends its options.
 #[cfg(not(windows))]
-fn confirm(_question: &str) -> bool {
-    false
+fn confirm(question: &str) -> bool {
+    const SCRIPT: &str = "on run argv
+display dialog (item -2 of argv) with title (item -1 of argv) buttons {\"No\", \"Sì\"} default button \"No\" cancel button \"No\" with icon caution
+end run";
+    std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", SCRIPT, "--", question, text::SSH_QUESTION_TITLE])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        // «No» is the cancel button: osascript then ends with an error.
+        .is_ok_and(|status| status.success())
 }
 
 #[cfg(test)]

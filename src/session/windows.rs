@@ -88,7 +88,7 @@ pub(super) fn terminal_job(job: &SshJob) -> Result<TerminalJob, SessionError> {
 
 /// Starts `ssh.exe` (or `telnet.exe`) in a new Windows Terminal tab, or in a console of its
 /// own. It does not wait: the terminal lives on its own.
-pub(super) fn run_external_terminal(job: SshJob) -> Result<(), SessionError> {
+pub(super) fn run_external_terminal(job: SshJob, _file: &Path) -> Result<(), SessionError> {
     let TerminalJob { program, args, env } = terminal_job(&job)?;
     let mut command = match windows_terminal() {
         // Windows Terminal hands this process's environment to the new tab.

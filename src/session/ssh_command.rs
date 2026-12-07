@@ -91,6 +91,40 @@ pub fn windows_terminal_args(title: &str, program: &str, args: &[String]) -> Vec
     all
 }
 
+/// A shell script that the macOS Terminal opens in a new window (a `.command` file): it
+/// removes itself, titles the window like the host, sets `env` and runs `program` with `args`.
+/// Every value is single-quoted, so the shell reads none of it. Names only, never a secret:
+/// the file is on disk for a moment.
+pub fn terminal_script(
+    title: &str,
+    program: &str,
+    args: &[String],
+    env: &[(String, String)],
+) -> String {
+    let title: String = title.chars().filter(|c| !c.is_control()).collect();
+    let mut script = String::from("#!/bin/sh\nrm -f -- \"$0\"\n");
+    script.push_str(&format!(
+        "printf '\\033]0;%s\\007' {}\n",
+        shell_quote(&title)
+    ));
+    for (name, value) in env {
+        script.push_str(&format!("export {name}={}\n", shell_quote(value)));
+    }
+    script.push_str("exec");
+    for word in std::iter::once(program).chain(args.iter().map(String::as_str)) {
+        script.push(' ');
+        script.push_str(&shell_quote(word));
+    }
+    script.push('\n');
+    script
+}
+
+/// `value` as one word for `sh`, with nothing expanded: inside single quotes, where only a
+/// quote itself needs care (`'` becomes `'\''`).
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', r"'\''"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,6 +234,21 @@ mod tests {
                 "--",
                 "h"
             ]
+        );
+    }
+
+    #[test]
+    fn the_terminal_script_quotes_every_value_and_removes_itself() {
+        let args = vec!["-l".to_owned(), "o'neil; rm -rf ~".to_owned()];
+        let env = vec![("HOSTCON_SSH_PROFILE".to_owned(), "Admin $HOME".to_owned())];
+        let script = terminal_script("web\n01", "/usr/bin/ssh", &args, &env);
+        assert_eq!(
+            script,
+            "#!/bin/sh\n\
+             rm -f -- \"$0\"\n\
+             printf '\\033]0;%s\\007' 'web01'\n\
+             export HOSTCON_SSH_PROFILE='Admin $HOME'\n\
+             exec '/usr/bin/ssh' '-l' 'o'\\''neil; rm -rf ~'\n"
         );
     }
 }
