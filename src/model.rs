@@ -70,8 +70,8 @@ pub struct Host {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct RdpOptions {
-    /// In a window that can be moved and resized (the default) instead of full screen.
-    #[serde(skip_serializing_if = "is_true")]
+    /// In a window instead of full screen (the default).
+    #[serde(skip_serializing_if = "is_false")]
     pub windowed: bool,
     /// Full screen across every monitor.
     #[serde(skip_serializing_if = "is_false")]
@@ -87,7 +87,7 @@ pub struct RdpOptions {
 impl Default for RdpOptions {
     fn default() -> Self {
         Self {
-            windowed: true,
+            windowed: false,
             all_screens: false,
             clipboard: true,
             gateway: None,

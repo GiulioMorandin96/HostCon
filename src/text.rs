@@ -146,7 +146,7 @@ pub fn secrets_error(error: &SecretsError) -> String {
     }
 }
 
-pub const RDP_WINDOWED: &str = "In una finestra (togli per lo schermo intero)";
+pub const RDP_WINDOWED: &str = "In una finestra (non a schermo intero)";
 pub const RDP_ALL_SCREENS: &str = "Su tutti gli schermi";
 pub const RDP_CLIPBOARD: &str = "Appunti condivisi";
 pub const FIELD_GATEWAY: &str = "Gateway";

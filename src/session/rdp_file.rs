@@ -75,13 +75,13 @@ mod tests {
     }
 
     #[test]
-    fn defaults_window_clipboard_and_no_gateway() {
+    fn defaults_full_screen_clipboard_and_no_gateway() {
         let text = rdp_file(&host(), Some(r"LAB\admin"));
         let lines = lines(&text);
         assert_eq!(lines[0], "full address:s:srv-dc01.lab.test");
         for expected in [
             r"username:s:LAB\admin",
-            "screen mode id:i:1",
+            "screen mode id:i:2",
             "use multimon:i:0",
             "redirectclipboard:i:1",
             "prompt for credentials:i:0",
@@ -97,7 +97,7 @@ mod tests {
     fn options_change_the_file() {
         let mut host = host();
         host.port = Some(3390);
-        host.rdp.windowed = false;
+        host.rdp.windowed = true;
         host.rdp.all_screens = true;
         host.rdp.clipboard = false;
         host.rdp.gateway = Some(" gw.lab.test ".into());
@@ -105,7 +105,7 @@ mod tests {
         let lines = lines(&text);
         assert_eq!(lines[0], "full address:s:srv-dc01.lab.test:3390");
         for expected in [
-            "screen mode id:i:2",
+            "screen mode id:i:1",
             "use multimon:i:1",
             "redirectclipboard:i:0",
             "gatewayhostname:s:gw.lab.test",
