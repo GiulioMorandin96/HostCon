@@ -1,0 +1,489 @@
+//! The catalog of saved connections: folders, hosts, favorites and simple inheritance.
+//! Pure data and rules: no UI, no Windows APIs, no file access, and no secrets — a host
+//! only names a credential profile, the password lives in the Windows credential store.
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+/// Version of the on-disk format written by this build.
+pub const FORMAT_VERSION: u32 = 1;
+
+pub type Id = u32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    Rdp,
+    Ssh,
+}
+
+impl Protocol {
+    pub fn default_port(self) -> u16 {
+        match self {
+            Protocol::Rdp => 3389,
+            Protocol::Ssh => 22,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Folder {
+    pub id: Id,
+    pub name: String,
+    /// Containing folder; `None` for a top-level folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Id>,
+    /// Name of the credential profile inherited by the hosts below.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Host {
+    pub id: Id,
+    pub name: String,
+    pub address: String,
+    pub protocol: Protocol,
+    /// `None` means the default port of the protocol.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// Containing folder; `None` for a top-level host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<Id>,
+    /// Name of the credential profile; `None` inherits from the folders above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub favorite: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+impl Host {
+    /// A host not yet in a catalog: `Catalog::add_host` assigns its id.
+    pub fn new(name: impl Into<String>, address: impl Into<String>, protocol: Protocol) -> Self {
+        Self {
+            id: 0,
+            name: name.into(),
+            address: address.into(),
+            protocol,
+            port: None,
+            folder: None,
+            credential: None,
+            favorite: false,
+            notes: String::new(),
+        }
+    }
+
+    pub fn effective_port(&self) -> u16 {
+        self.port.unwrap_or_else(|| self.protocol.default_port())
+    }
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum ModelError {
+    #[error("folder {0} does not exist")]
+    UnknownFolder(Id),
+    #[error("host {0} does not exist")]
+    UnknownHost(Id),
+    #[error("a folder cannot be moved inside itself or one of its subfolders")]
+    FolderCycle,
+    #[error("the name is empty")]
+    EmptyName,
+    #[error("the address is empty")]
+    EmptyAddress,
+    #[error("id {0} is used more than once")]
+    DuplicateId(Id),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Catalog {
+    version: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    folders: Vec<Folder>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    hosts: Vec<Host>,
+}
+
+impl Default for Catalog {
+    fn default() -> Self {
+        Self {
+            version: FORMAT_VERSION,
+            folders: Vec::new(),
+            hosts: Vec::new(),
+        }
+    }
+}
+
+impl Catalog {
+    pub fn version(&self) -> u32 {
+        self.version
+    }
+
+    pub fn folders(&self) -> &[Folder] {
+        &self.folders
+    }
+
+    pub fn hosts(&self) -> &[Host] {
+        &self.hosts
+    }
+
+    pub fn folder(&self, id: Id) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.id == id)
+    }
+
+    pub fn host(&self, id: Id) -> Option<&Host> {
+        self.hosts.iter().find(|h| h.id == id)
+    }
+
+    /// Folders directly inside `parent` (`None` = top level), in saved order.
+    pub fn folders_in(&self, parent: Option<Id>) -> impl Iterator<Item = &Folder> {
+        self.folders.iter().filter(move |f| f.parent == parent)
+    }
+
+    /// Hosts directly inside `folder` (`None` = top level), in saved order.
+    pub fn hosts_in(&self, folder: Option<Id>) -> impl Iterator<Item = &Host> {
+        self.hosts.iter().filter(move |h| h.folder == folder)
+    }
+
+    pub fn favorites(&self) -> impl Iterator<Item = &Host> {
+        self.hosts.iter().filter(|h| h.favorite)
+    }
+
+    /// The credential profile a host uses: its own, or the nearest one set on a folder above.
+    pub fn effective_credential(&self, host: Id) -> Option<&str> {
+        let host = self.host(host)?;
+        if let Some(own) = host.credential.as_deref() {
+            return Some(own);
+        }
+        let mut current = host.folder;
+        // Bounded walk: even a corrupted parent chain cannot loop forever.
+        for _ in 0..=self.folders.len() {
+            let folder = self.folder(current?)?;
+            if let Some(inherited) = folder.credential.as_deref() {
+                return Some(inherited);
+            }
+            current = folder.parent;
+        }
+        None
+    }
+
+    pub fn add_folder(
+        &mut self,
+        name: impl Into<String>,
+        parent: Option<Id>,
+    ) -> Result<Id, ModelError> {
+        let name = clean_name(name.into())?;
+        self.require_folder(parent)?;
+        let id = self.next_id();
+        self.folders.push(Folder {
+            id,
+            name,
+            parent,
+            credential: None,
+        });
+        Ok(id)
+    }
+
+    /// Adds a host; its `id` field is ignored and a new one is assigned and returned.
+    pub fn add_host(&mut self, mut host: Host) -> Result<Id, ModelError> {
+        self.check_host(&mut host)?;
+        host.id = self.next_id();
+        let id = host.id;
+        self.hosts.push(host);
+        Ok(id)
+    }
+
+    /// Replaces the host that has the same id.
+    pub fn update_host(&mut self, mut host: Host) -> Result<(), ModelError> {
+        self.check_host(&mut host)?;
+        let slot = self
+            .hosts
+            .iter_mut()
+            .find(|h| h.id == host.id)
+            .ok_or(ModelError::UnknownHost(host.id))?;
+        *slot = host;
+        Ok(())
+    }
+
+    pub fn remove_host(&mut self, id: Id) -> Result<Host, ModelError> {
+        let index = self
+            .hosts
+            .iter()
+            .position(|h| h.id == id)
+            .ok_or(ModelError::UnknownHost(id))?;
+        Ok(self.hosts.remove(index))
+    }
+
+    pub fn move_host(&mut self, id: Id, folder: Option<Id>) -> Result<(), ModelError> {
+        self.require_folder(folder)?;
+        self.host_mut(id)?.folder = folder;
+        Ok(())
+    }
+
+    pub fn rename_folder(&mut self, id: Id, name: impl Into<String>) -> Result<(), ModelError> {
+        let name = clean_name(name.into())?;
+        self.folder_mut(id)?.name = name;
+        Ok(())
+    }
+
+    pub fn set_folder_credential(
+        &mut self,
+        id: Id,
+        credential: Option<String>,
+    ) -> Result<(), ModelError> {
+        self.folder_mut(id)?.credential = credential.filter(|c| !c.trim().is_empty());
+        Ok(())
+    }
+
+    pub fn move_folder(&mut self, id: Id, parent: Option<Id>) -> Result<(), ModelError> {
+        self.require_folder(Some(id))?;
+        self.require_folder(parent)?;
+        if let Some(parent) = parent
+            && self.subtree(id).contains(&parent)
+        {
+            return Err(ModelError::FolderCycle);
+        }
+        self.folder_mut(id)?.parent = parent;
+        Ok(())
+    }
+
+    /// Removes a folder with everything inside it. Returns how many folders and hosts went.
+    pub fn remove_folder(&mut self, id: Id) -> Result<(usize, usize), ModelError> {
+        self.require_folder(Some(id))?;
+        let doomed = self.subtree(id);
+        let (folders, hosts) = (self.folders.len(), self.hosts.len());
+        self.folders.retain(|f| !doomed.contains(&f.id));
+        self.hosts
+            .retain(|h| h.folder.is_none_or(|f| !doomed.contains(&f)));
+        Ok((folders - self.folders.len(), hosts - self.hosts.len()))
+    }
+
+    /// Checks the invariants a file read from disk may break.
+    pub fn validate(&self) -> Result<(), ModelError> {
+        let mut ids = HashSet::new();
+        for id in self
+            .folders
+            .iter()
+            .map(|f| f.id)
+            .chain(self.hosts.iter().map(|h| h.id))
+        {
+            if !ids.insert(id) {
+                return Err(ModelError::DuplicateId(id));
+            }
+        }
+        for folder in &self.folders {
+            self.require_folder(folder.parent)?;
+            let mut current = folder.parent;
+            let mut steps = 0;
+            while let Some(parent) = current {
+                steps += 1;
+                if parent == folder.id || steps > self.folders.len() {
+                    return Err(ModelError::FolderCycle);
+                }
+                current = self.folder(parent).and_then(|f| f.parent);
+            }
+        }
+        for host in &self.hosts {
+            self.require_folder(host.folder)?;
+        }
+        Ok(())
+    }
+
+    fn check_host(&self, host: &mut Host) -> Result<(), ModelError> {
+        host.name = clean_name(std::mem::take(&mut host.name))?;
+        host.address = host.address.trim().to_owned();
+        if host.address.is_empty() {
+            return Err(ModelError::EmptyAddress);
+        }
+        host.credential = host.credential.take().filter(|c| !c.trim().is_empty());
+        self.require_folder(host.folder)
+    }
+
+    fn require_folder(&self, id: Option<Id>) -> Result<(), ModelError> {
+        match id {
+            Some(id) if self.folder(id).is_none() => Err(ModelError::UnknownFolder(id)),
+            _ => Ok(()),
+        }
+    }
+
+    fn folder_mut(&mut self, id: Id) -> Result<&mut Folder, ModelError> {
+        self.folders
+            .iter_mut()
+            .find(|f| f.id == id)
+            .ok_or(ModelError::UnknownFolder(id))
+    }
+
+    fn host_mut(&mut self, id: Id) -> Result<&mut Host, ModelError> {
+        self.hosts
+            .iter_mut()
+            .find(|h| h.id == id)
+            .ok_or(ModelError::UnknownHost(id))
+    }
+
+    /// `root` and every folder below it.
+    fn subtree(&self, root: Id) -> HashSet<Id> {
+        let mut found = HashSet::from([root]);
+        loop {
+            let before = found.len();
+            for folder in &self.folders {
+                if folder.parent.is_some_and(|p| found.contains(&p)) {
+                    found.insert(folder.id);
+                }
+            }
+            if found.len() == before {
+                return found;
+            }
+        }
+    }
+
+    fn next_id(&self) -> Id {
+        let folders = self.folders.iter().map(|f| f.id);
+        let hosts = self.hosts.iter().map(|h| h.id);
+        folders.chain(hosts).max().unwrap_or(0) + 1
+    }
+}
+
+fn clean_name(name: String) -> Result<String, ModelError> {
+    let name = name.trim();
+    if name.is_empty() {
+        Err(ModelError::EmptyName)
+    } else {
+        Ok(name.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> (Catalog, Id, Id, Id) {
+        let mut catalog = Catalog::default();
+        let clients = catalog.add_folder("Clienti", None).unwrap();
+        let rossi = catalog.add_folder("Rossi", Some(clients)).unwrap();
+        let mut dc = Host::new("srv-dc01", "10.0.0.5", Protocol::Rdp);
+        dc.folder = Some(rossi);
+        let dc = catalog.add_host(dc).unwrap();
+        (catalog, clients, rossi, dc)
+    }
+
+    #[test]
+    fn ids_are_unique_across_folders_and_hosts() {
+        let (catalog, clients, rossi, dc) = sample();
+        assert_eq!([clients, rossi, dc], [1, 2, 3]);
+        assert_eq!(catalog.validate(), Ok(()));
+    }
+
+    #[test]
+    fn port_falls_back_to_the_protocol_default() {
+        let mut host = Host::new("a", "b", Protocol::Ssh);
+        assert_eq!(host.effective_port(), 22);
+        host.port = Some(2222);
+        assert_eq!(host.effective_port(), 2222);
+        assert_eq!(Host::new("a", "b", Protocol::Rdp).effective_port(), 3389);
+    }
+
+    #[test]
+    fn credential_is_inherited_from_the_nearest_folder() {
+        let (mut catalog, clients, rossi, dc) = sample();
+        assert_eq!(catalog.effective_credential(dc), None);
+
+        catalog
+            .set_folder_credential(clients, Some("Admin clienti".into()))
+            .unwrap();
+        assert_eq!(catalog.effective_credential(dc), Some("Admin clienti"));
+
+        catalog
+            .set_folder_credential(rossi, Some("Admin Rossi".into()))
+            .unwrap();
+        assert_eq!(catalog.effective_credential(dc), Some("Admin Rossi"));
+
+        let mut host = catalog.host(dc).unwrap().clone();
+        host.credential = Some("Solo questo".into());
+        catalog.update_host(host).unwrap();
+        assert_eq!(catalog.effective_credential(dc), Some("Solo questo"));
+    }
+
+    #[test]
+    fn names_and_addresses_are_trimmed_and_required() {
+        let mut catalog = Catalog::default();
+        assert_eq!(catalog.add_folder("  ", None), Err(ModelError::EmptyName));
+        assert_eq!(
+            catalog.add_host(Host::new("srv", "  ", Protocol::Rdp)),
+            Err(ModelError::EmptyAddress)
+        );
+        let id = catalog
+            .add_host(Host::new(" srv ", " 10.0.0.1 ", Protocol::Rdp))
+            .unwrap();
+        let host = catalog.host(id).unwrap();
+        assert_eq!(
+            (host.name.as_str(), host.address.as_str()),
+            ("srv", "10.0.0.1")
+        );
+    }
+
+    #[test]
+    fn unknown_folders_are_rejected() {
+        let mut catalog = Catalog::default();
+        assert_eq!(
+            catalog.add_folder("x", Some(9)),
+            Err(ModelError::UnknownFolder(9))
+        );
+        let mut host = Host::new("srv", "h", Protocol::Rdp);
+        host.folder = Some(9);
+        assert_eq!(catalog.add_host(host), Err(ModelError::UnknownFolder(9)));
+    }
+
+    #[test]
+    fn a_folder_cannot_move_into_its_own_subtree() {
+        let (mut catalog, clients, rossi, _) = sample();
+        assert_eq!(
+            catalog.move_folder(clients, Some(rossi)),
+            Err(ModelError::FolderCycle)
+        );
+        assert_eq!(
+            catalog.move_folder(clients, Some(clients)),
+            Err(ModelError::FolderCycle)
+        );
+        catalog.move_folder(rossi, None).unwrap();
+        assert_eq!(catalog.folder(rossi).unwrap().parent, None);
+    }
+
+    #[test]
+    fn removing_a_folder_removes_everything_inside() {
+        let (mut catalog, clients, _, _) = sample();
+        let outside = catalog
+            .add_host(Host::new("nas", "nas.local", Protocol::Ssh))
+            .unwrap();
+        assert_eq!(catalog.remove_folder(clients), Ok((2, 1)));
+        assert!(catalog.folders().is_empty());
+        assert_eq!(catalog.hosts().len(), 1);
+        assert!(catalog.host(outside).is_some());
+    }
+
+    #[test]
+    fn hosts_move_and_favorites_are_listed() {
+        let (mut catalog, clients, rossi, dc) = sample();
+        catalog.move_host(dc, Some(clients)).unwrap();
+        assert_eq!(catalog.hosts_in(Some(clients)).count(), 1);
+        assert_eq!(catalog.hosts_in(Some(rossi)).count(), 0);
+        assert_eq!(catalog.folders_in(None).count(), 1);
+
+        let mut host = catalog.host(dc).unwrap().clone();
+        host.favorite = true;
+        catalog.update_host(host).unwrap();
+        assert_eq!(catalog.favorites().count(), 1);
+
+        assert_eq!(catalog.remove_host(dc).unwrap().name, "srv-dc01");
+        assert_eq!(catalog.remove_host(dc), Err(ModelError::UnknownHost(dc)));
+    }
+}

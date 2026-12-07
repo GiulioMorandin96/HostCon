@@ -1,0 +1,6 @@
+//! HostCon: a minimal remote connection manager for Windows.
+//! The library holds everything; `main.rs` only opens the window.
+
+pub mod app;
+pub mod model;
+pub mod store;

@@ -1,12 +1,11 @@
 //! HostCon entry point: opens the main window.
-//! Does not hold any application logic; that lives in `app`.
+//! Does not hold any application logic; that lives in the library.
 
 // No console window behind the app in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod app;
-
 use eframe::egui;
+use hostcon::app;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -20,6 +19,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         app::APP_NAME,
         options,
-        Box::new(|_cc| Ok(Box::new(app::HostConApp))),
+        Box::new(|_cc| Ok(Box::new(app::HostConApp::load()))),
     )
 }

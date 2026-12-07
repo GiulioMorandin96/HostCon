@@ -9,6 +9,9 @@ publish = false
 [dependencies]
 # glow (OpenGL) instead of the default wgpu renderer: far less memory at rest.
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"
+toml = "1.2.3"
 
 [lints.rust]
 unsafe_code = "forbid"
