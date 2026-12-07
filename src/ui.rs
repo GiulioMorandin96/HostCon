@@ -15,7 +15,7 @@ use crate::import::{Plan, Source};
 use crate::model::{Catalog, FolderIcon, Host, Id, Protocol};
 use crate::reachability::Reach;
 use crate::secrets::Profile;
-use crate::settings::Theme;
+use crate::settings::{Accent, Theme};
 use crate::terminal_view::{self, Keyboard};
 use crate::text;
 use crate::view::{self, Filter};
@@ -807,6 +807,13 @@ fn settings_form(ui: &mut egui::Ui, form: &mut SettingsForm, actions: &mut Vec<A
             })
             .response
             .labelled_by(label.id);
+        ui.add_space(12.0);
+        ui.label(text::SETTING_ACCENT);
+        for accent in Accent::ALL {
+            if accent_swatch(ui, accent, form.accent == accent).clicked() {
+                form.accent = accent;
+            }
+        }
     });
     ui.add_space(8.0);
     ui.horizontal(|ui| {
@@ -844,6 +851,56 @@ fn settings_form(ui: &mut egui::Ui, form: &mut SettingsForm, actions: &mut Vec<A
     });
     if let Some(error) = &form.error {
         ui.colored_label(ui.visuals().error_fg_color, error);
+    }
+}
+
+/// A round button in the accent's colour; the chosen one has a ring around it.
+fn accent_swatch(ui: &mut egui::Ui, accent: Accent, selected: bool) -> egui::Response {
+    let size = ui.spacing().interact_size.y;
+    let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
+    let name = text::accent(accent);
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, name));
+    let [r, g, b] = accent.rgb();
+    let center = rect.center();
+    let radius = size * 0.32;
+    ui.painter()
+        .circle_filled(center, radius, Color32::from_rgb(r, g, b));
+    if selected || response.hovered() {
+        let stroke_color = if selected {
+            ui.visuals().strong_text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        ui.painter()
+            .circle_stroke(center, radius + 3.0, egui::Stroke::new(1.5, stroke_color));
+    }
+    response.on_hover_text(name)
+}
+
+/// Gives the visuals of one theme the accent's colour: the selection (tab in front, chosen
+/// items, focused fields) and the links. Blue keeps egui's own colours.
+pub fn paint_accent(visuals: &mut egui::Visuals, accent: Accent) {
+    let stock = if visuals.dark_mode {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    visuals.selection = stock.selection;
+    visuals.hyperlink_color = stock.hyperlink_color;
+    if accent == Accent::Blue {
+        return;
+    }
+    let [r, g, b] = accent.rgb();
+    let base = Color32::from_rgb(r, g, b);
+    if visuals.dark_mode {
+        visuals.selection.bg_fill = base.lerp_to_gamma(Color32::BLACK, 0.4);
+        visuals.selection.stroke.color = base.lerp_to_gamma(Color32::WHITE, 0.75);
+        visuals.hyperlink_color = base.lerp_to_gamma(Color32::WHITE, 0.35);
+    } else {
+        visuals.selection.bg_fill = base.lerp_to_gamma(Color32::WHITE, 0.55);
+        visuals.selection.stroke.color = base.lerp_to_gamma(Color32::BLACK, 0.5);
+        visuals.hyperlink_color = base.lerp_to_gamma(Color32::BLACK, 0.15);
     }
 }
 
