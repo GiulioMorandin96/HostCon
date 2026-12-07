@@ -1,0 +1,91 @@
+name: Release
+
+# A tag vX.Y.Z builds HostCon, the installer and the portable zip, and publishes them as a
+# GitHub release with the CHANGELOG.md section of that version. A pull request that touches
+# the packaging builds the same files, as a check, and publishes nothing.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  # NSIS 3.13, checked against its SHA-256 before it runs.
+  NSIS_URL: https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13-setup.exe
+  NSIS_SHA256: db9a1038bbc0e53fef24f423fd609979bd578e942f1be1198db186d1c42652a3
+
+jobs:
+  release:
+    name: installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Version
+        shell: pwsh
+        run: |
+          $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"$').Matches[0].Groups[1].Value
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}".TrimStart("v")
+            if ($tag -ne $cargo) { throw "Tag $tag, Cargo.toml $cargo" }
+          }
+          "VERSION=$cargo" >> $env:GITHUB_ENV
+      - run: cargo build --release
+      - name: NSIS
+        shell: pwsh
+        run: |
+          $setup = "$env:RUNNER_TEMP\nsis-setup.exe"
+          Invoke-WebRequest $env:NSIS_URL -OutFile $setup -UserAgent "NSIS-download"
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:NSIS_SHA256) { throw "NSIS: unexpected SHA-256 $hash" }
+          Start-Process $setup -ArgumentList "/S", "/D=$env:RUNNER_TEMP\nsis" -Wait
+          "$env:RUNNER_TEMP\nsis" >> $env:GITHUB_PATH
+      - name: Installer and portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          makensis /V2 "/DVERSION=$env:VERSION" "/DEXE=$PWD\target\release\hostcon.exe" "/DOUT=$PWD\dist" packaging\windows\hostcon.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+          Compress-Archive target\release\hostcon.exe "dist\HostCon-$env:VERSION-portabile.zip"
+          Get-FileHash dist\* -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)" } | Set-Content dist\SHA256SUMS.txt -Encoding ascii
+      - name: Silent install and uninstall
+        shell: pwsh
+        run: |
+          $p = Start-Process "dist\HostCon-$env:VERSION-Setup.exe" -ArgumentList "/S" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "install: exit $($p.ExitCode)" }
+          $dir = "$env:LOCALAPPDATA\Programs\HostCon"
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\HostCon"
+          if (-not (Test-Path "$dir\hostcon.exe")) { throw "hostcon.exe not installed" }
+          if ((Get-ItemProperty $key).DisplayVersion -ne $env:VERSION) { throw "wrong DisplayVersion" }
+          $p = Start-Process "$dir\uninstall.exe" -ArgumentList "/S", "_?=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "uninstall: exit $($p.ExitCode)" }
+          if ((Test-Path "$dir\hostcon.exe") -or (Test-Path $key)) { throw "uninstall left files or the registry key" }
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type != 'tag'
+        with:
+          name: HostCon-${{ env.VERSION }}
+          path: dist/
+      - name: Release notes from CHANGELOG.md
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $lines = Get-Content CHANGELOG.md -Encoding utf8
+          $start = -1
+          for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match "^## $([regex]::Escape($env:VERSION))\b") { $start = $i; break } }
+          if ($start -lt 0) { throw "CHANGELOG.md has no section for $env:VERSION" }
+          $notes = @()
+          for ($i = $start + 1; $i -lt $lines.Count -and $lines[$i] -notmatch '^## '; $i++) { $notes += $lines[$i] }
+          $notes | Set-Content notes.md -Encoding utf8
+      - name: GitHub release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" (Get-ChildItem dist).FullName --title "HostCon $env:VERSION" --notes-file notes.md
