@@ -1102,6 +1102,7 @@ dependencies = [
  "base64 0.23.1",
  "cbc",
  "eframe",
+ "egui",
  "egui_kittest",
  "md-5",
  "pbkdf2",

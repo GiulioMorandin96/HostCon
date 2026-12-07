@@ -4,6 +4,8 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+- Icone per le cartelle: in «Nuova cartella» e «Modifica» c'è la riga «Icona», con «Nessuna» (di serie) e dodici simboli da scegliere: logo Windows, pinguino Linux, chiave (SSH), server, rete, web, cloud, database, sicurezza, ufficio/cliente, casa, stella. L'icona compare davanti al nome nella colonna di sinistra e nella scelta della cartella di una connessione, così le cartelle si riconoscono a colpo d'occhio. Le emoji sono monocromatiche, del colore del testo (#51).
+
 ## 0.1.1 — 2026-12-07
 
 - Barra in alto più chiara: a sinistra le schede («Dashboard» e le sessioni aperte), riquadrate, con quella in primo piano piena e sottolineata e la «×» dentro la scheda; a destra i comandi, come semplice testo che si incornicia sotto il mouse: prima quelli della sessione davanti («Schermo intero», «Apri in finestra esterna»), poi «Credenziali», «Importa…» e «Impostazioni» (#45).

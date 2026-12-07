@@ -14,7 +14,7 @@ use crate::import::{self, ImportError, Plan};
 use crate::reachability::{Reach, Reachability, Target};
 use crate::settings::{Settings, Theme};
 
-use crate::model::{Catalog, Host, Id, Protocol, RdpOptions, SshOptions, WebOptions};
+use crate::model::{Catalog, FolderIcon, Host, Id, Protocol, RdpOptions, SshOptions, WebOptions};
 use crate::preview::Thumbnail;
 use crate::secrets::{self, MemoryVault, Profile, Vault, WindowsVault};
 use crate::session::embedded::{
@@ -251,6 +251,7 @@ pub struct FolderForm {
     pub name: String,
     /// Profile inherited by the hosts below; empty for none.
     pub credential: String,
+    pub icon: Option<FolderIcon>,
     pub error: Option<String>,
 }
 
@@ -672,6 +673,7 @@ impl HostConApp {
                     parent,
                     name: String::new(),
                     credential: String::new(),
+                    icon: None,
                     error: None,
                 }));
             }
@@ -682,6 +684,7 @@ impl HostConApp {
                         parent: folder.parent,
                         name: folder.name.clone(),
                         credential: folder.credential.clone().unwrap_or_default(),
+                        icon: folder.icon,
                         error: None,
                     }));
                 }
@@ -1328,7 +1331,8 @@ impl HostConApp {
                 };
                 let result = saved.and_then(|id| {
                     self.catalog
-                        .set_folder_credential(id, Some(form.credential.clone()))
+                        .set_folder_credential(id, Some(form.credential.clone()))?;
+                    self.catalog.set_folder_icon(id, form.icon)
                 });
                 match result {
                     Ok(()) => self.persist(),

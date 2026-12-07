@@ -12,7 +12,7 @@ use crate::app::{
     SettingsForm, title_with_version,
 };
 use crate::import::{Plan, Source};
-use crate::model::{Catalog, Host, Id, Protocol};
+use crate::model::{Catalog, Folder, FolderIcon, Host, Id, Protocol};
 use crate::reachability::Reach;
 use crate::secrets::Profile;
 use crate::settings::Theme;
@@ -434,7 +434,7 @@ fn side_list(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
                 };
                 ui.horizontal(|ui| {
                     ui.add_space(12.0 * depth as f32);
-                    let response = group(ui, Filter::Folder(id), folder.name.clone());
+                    let response = group(ui, Filter::Folder(id), folder_label(folder));
                     response.context_menu(|ui| {
                         if ui.button(text::NEW_SUBFOLDER).clicked() {
                             folder_actions.push(Action::NewFolder(Some(id)));
@@ -616,11 +616,44 @@ fn protocol_color(protocol: Protocol) -> Color32 {
     }
 }
 
-/// "(no folder)" followed by every folder as its full path.
+/// How a folder icon is drawn: emoji from the Windows fonts, the Windows logo from the font
+/// bundled with egui (it is not an emoji).
+fn folder_glyph(icon: FolderIcon) -> char {
+    match icon {
+        FolderIcon::Windows => egui::special_emojis::OS_WINDOWS,
+        FolderIcon::Linux => egui::special_emojis::OS_LINUX,
+        FolderIcon::Ssh => '🔑',
+        FolderIcon::Server => '🖥',
+        FolderIcon::Network => '📡',
+        FolderIcon::Web => '🌐',
+        FolderIcon::Cloud => '☁',
+        FolderIcon::Database => '🗄',
+        FolderIcon::Security => '🛡',
+        FolderIcon::Office => '🏢',
+        FolderIcon::Home => '🏠',
+        FolderIcon::Star => '⭐',
+    }
+}
+
+fn with_icon(icon: Option<FolderIcon>, name: String) -> String {
+    match icon {
+        Some(icon) => format!("{} {name}", folder_glyph(icon)),
+        None => name,
+    }
+}
+
+/// The name of a folder in the side list, after its icon if it has one.
+fn folder_label(folder: &Folder) -> String {
+    with_icon(folder.icon, folder.name.clone())
+}
+
+/// "(no folder)" followed by every folder as its full path, after the icon of the folder.
 fn folder_choices(catalog: &Catalog) -> Vec<(Option<Id>, String)> {
     let mut choices = vec![(None, text::NO_FOLDER.to_owned())];
     for (id, _) in view::folder_tree(catalog) {
-        choices.push((Some(id), view::folder_path(catalog, Some(id))));
+        let path = view::folder_path(catalog, Some(id));
+        let icon = catalog.folder(id).and_then(|f| f.icon);
+        choices.push((Some(id), with_icon(icon, path)));
     }
     choices
 }
@@ -1051,6 +1084,27 @@ fn folder_form(ui: &mut egui::Ui, profiles: &[Profile], form: &mut FolderForm) {
                 &mut form.credential,
                 text::NO_CREDENTIAL,
             );
+            ui.end_row();
+
+            ui.label(text::FIELD_ICON);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                if ui
+                    .selectable_label(form.icon.is_none(), text::NO_ICON)
+                    .clicked()
+                {
+                    form.icon = None;
+                }
+                for icon in FolderIcon::ALL {
+                    let glyph = RichText::new(folder_glyph(icon).to_string()).size(16.0);
+                    let response = ui
+                        .selectable_label(form.icon == Some(icon), glyph)
+                        .on_hover_text(text::folder_icon(icon));
+                    if response.clicked() {
+                        form.icon = Some(icon);
+                    }
+                }
+            });
             ui.end_row();
         });
     form_error(ui, form.error.as_deref());
