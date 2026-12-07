@@ -159,6 +159,7 @@ impl Reader {
         let protocol = match kind.to_uppercase().as_str() {
             "RDP" => Protocol::Rdp,
             "SSH1" | "SSH2" => Protocol::Ssh,
+            "HTTP" | "HTTPS" => Protocol::Web,
             _ => {
                 self.skip(name, SkipReason::Protocol(kind));
                 return;
@@ -169,10 +170,11 @@ impl Reader {
             return;
         }
         let mut host = Host::new(name, address, protocol);
+        host.web.http = kind.eq_ignore_ascii_case("HTTP");
         host.port = node
             .attribute("Port")
             .and_then(|p| p.trim().parse::<u16>().ok())
-            .filter(|p| *p != 0 && *p != protocol.default_port());
+            .filter(|p| *p != 0 && *p != host.default_port());
         host.notes = value(node, "Descr");
         host.favorite = flag(node, "Favorite");
 
@@ -206,8 +208,11 @@ impl Reader {
             Protocol::Ssh => {
                 host.ssh.user = Some(user.clone()).filter(|u| !u.is_empty());
             }
+            Protocol::Web => {}
         }
         let (login, user_without_password) = match (user.is_empty(), password) {
+            // A web page signs in through the browser: its credentials are not imported.
+            _ if protocol == Protocol::Web => (None, false),
             (false, Some(password)) => (Some(Login { user, password }), false),
             // SSH keeps the user on the host; `ssh` asks for the password itself.
             (false, None) => (None, protocol == Protocol::Rdp),
@@ -254,6 +259,23 @@ mod tests {
   <Node Name="pc" Type="Connection" Hostname="pc.lab.test" Protocol="RDP" Username="mario" Password="non-leggibile" />
 </mrng:Connections>"#
         )
+    }
+
+    #[test]
+    fn web_pages_come_in_without_credentials() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<mrng:Connections xmlns:mrng="http://mremoteng.org" Name="Connections" Protected="" ConfVersion="2.6">
+  <Node Name="nas" Type="Connection" Hostname="nas.lab.test" Protocol="HTTP" Port="5000"
+      Username="admin" Password="x" />
+  <Node Name="fw" Type="Connection" Hostname="fw.lab.test" Protocol="HTTPS" Port="443" />
+</mrng:Connections>"#;
+        let plan = parse("confCons.xml", xml).unwrap();
+        assert_eq!(plan.count(Protocol::Web), 2);
+        let nas = &plan.hosts[0];
+        assert!(nas.host.web.http && nas.login.is_none() && !nas.user_without_password);
+        assert_eq!(nas.host.web_url(), "http://nas.lab.test:5000/");
+        let fw = &plan.hosts[1];
+        assert_eq!((fw.host.web.http, fw.host.port), (false, None));
     }
 
     fn plan(protected: &str) -> Plan {

@@ -38,6 +38,7 @@ fn opened(recorder: &Recorder) -> Vec<String> {
         .map(|job| match job {
             Job::Rdp(job) | Job::EmbeddedRdp(job) => job.host.name.clone(),
             Job::Ssh(job) | Job::EmbeddedSsh(job) => job.host.name.clone(),
+            Job::Web(job) => job.host.name.clone(),
         })
         .collect()
 }
@@ -419,7 +420,7 @@ fn the_import_preview_says_what_comes_in_and_imports_on_confirm() {
     harness.state_mut().dialog = Some(Dialog::Import(plan));
     harness.run();
     harness.get_by_label(text::import_title(false));
-    harness.get_by_label(&text::import_hosts(2, 0));
+    harness.get_by_label(&text::import_hosts(2, 0, 0));
     harness.get_by_label(&text::import_users_without_password(2));
 
     harness.get_by_label(text::IMPORT_CONFIRM).click();
@@ -525,4 +526,46 @@ fn a_host_that_answers_gets_a_dot_and_none_when_checks_are_off() {
     harness.run();
     assert!(!harness.state().settings.reachability);
     assert_eq!(harness.state().reach(id), None);
+}
+
+#[test]
+fn a_web_page_is_saved_from_a_pasted_address_and_opens_in_the_browser() {
+    let (mut harness, recorder) = harness_recording(Catalog::default());
+    harness.get_by_label(text::NEW_HOST).click();
+    harness.run();
+    for (field, typed) in [
+        (text::FIELD_NAME, "nas"),
+        (text::FIELD_ADDRESS, "http://admin:pw@nas.lab.test:5000/ui"),
+    ] {
+        harness
+            .get_by_role_and_label(Role::TextInput, field)
+            .click();
+        harness.run();
+        harness
+            .get_by_role_and_label(Role::TextInput, field)
+            .type_text(typed);
+        harness.run();
+    }
+    harness.get_by_label(text::protocol(Protocol::Web)).click();
+    harness.run();
+    harness.get_by_label(text::SAVE).click();
+    harness.run();
+
+    // The browser keeps the page's credentials: no small credentials window.
+    assert!(harness.state().dialog.is_none());
+    let host = harness.state().catalog.hosts()[0].clone();
+    assert_eq!(host.web_url(), "http://nas.lab.test:5000/ui");
+    assert!(!format!("{host:?}").contains("pw@"));
+
+    harness
+        .get_by_role_and_label(Role::Button, "nas")
+        .click_secondary();
+    harness.run();
+    harness.get_by_label(text::CONNECT).click();
+    harness.run();
+    assert!(matches!(
+        recorder.jobs.lock().unwrap().as_slice(),
+        [Job::Web(job)] if job.host.web_url() == "http://nas.lab.test:5000/ui"
+    ));
+    assert!(harness.state().tabs.is_empty());
 }

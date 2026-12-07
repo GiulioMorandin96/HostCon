@@ -13,7 +13,7 @@ use crate::import::{self, ImportError, Plan};
 use crate::reachability::{Reach, Reachability, Target};
 use crate::settings::{Settings, Theme};
 
-use crate::model::{Catalog, Host, Id, Protocol, RdpOptions, SshOptions};
+use crate::model::{Catalog, Host, Id, Protocol, RdpOptions, SshOptions, WebOptions};
 use crate::secrets::{self, MemoryVault, Profile, Vault, WindowsVault};
 use crate::session::embedded::{
     DesktopSize, EmbeddedSession, PixelRect, RdpEvent, desktop_size, ended_by_user,
@@ -21,6 +21,7 @@ use crate::session::embedded::{
 use crate::session::terminal::{GridSize, Terminal};
 use crate::session::{
     ExternalLauncher, Launcher, Login, Notice, Placement, RdpJob, Recorder, SessionError, SshJob,
+    WebJob,
 };
 use crate::terminal_view::TerminalView;
 use crate::view::Filter;
@@ -111,6 +112,9 @@ pub struct HostForm {
     /// Used only when the protocol is SSH.
     pub ssh_user: String,
     pub ssh_key: String,
+    /// Used only when the protocol is web.
+    pub web_http: bool,
+    pub web_path: String,
     pub error: Option<String>,
 }
 
@@ -134,7 +138,18 @@ impl HostForm {
             gateway: host.rdp.gateway.clone().unwrap_or_default(),
             ssh_user: host.ssh.user.clone().unwrap_or_default(),
             ssh_key: host.ssh.key.clone().unwrap_or_default(),
+            web_http: host.web.http,
+            web_path: host.web.path.clone().unwrap_or_default(),
             error: None,
+        }
+    }
+
+    /// The port used when the field is empty.
+    pub fn default_port(&self) -> u16 {
+        if self.protocol == Protocol::Web && self.web_http {
+            crate::model::HTTP_PORT
+        } else {
+            self.protocol.default_port()
         }
     }
 
@@ -151,7 +166,9 @@ impl HostForm {
         host.id = self.id.unwrap_or(0);
         host.port = port;
         host.folder = self.folder;
-        host.credential = Some(self.credential.trim().to_owned()).filter(|c| !c.is_empty());
+        // A web page signs in through the browser: no profile.
+        host.credential = Some(self.credential.trim().to_owned())
+            .filter(|c| !c.is_empty() && self.protocol != Protocol::Web);
         host.notes = self.notes.trim().to_owned();
         host.favorite = self.favorite;
         if self.protocol == Protocol::Rdp {
@@ -164,6 +181,12 @@ impl HostForm {
             host.ssh = SshOptions {
                 user: Some(self.ssh_user.clone()),
                 key: Some(self.ssh_key.clone()),
+            };
+        }
+        if self.protocol == Protocol::Web {
+            host.web = WebOptions {
+                http: self.web_http,
+                path: Some(self.web_path.clone()),
             };
         }
         Ok(host)
@@ -248,7 +271,7 @@ pub enum Action {
     /// Imports these files (dropped on the window).
     ImportFiles(Vec<PathBuf>),
     /// Opens a connection typed in the search box, without saving it.
-    QuickConnect(Host),
+    QuickConnect(Box<Host>),
     ShowSettings,
     /// The next tab to the right, after the last one the Dashboard (Ctrl+Tab).
     NextTab,
@@ -469,7 +492,7 @@ impl HostConApp {
                 host.id = self.next_quick_id;
                 self.next_quick_id -= 1;
                 let id = host.id;
-                self.quick_hosts.push(host);
+                self.quick_hosts.push(*host);
                 self.open_host(id);
                 // Nothing opened in a tab (e.g. `mstsc` outside): nothing to keep.
                 self.forget_quick_hosts();
@@ -606,14 +629,16 @@ impl HostConApp {
         match host.protocol {
             Protocol::Rdp => self.open_rdp_tab(host),
             Protocol::Ssh => self.open_ssh_tab(host),
+            Protocol::Web => self.open_web(host),
         }
     }
 
-    /// RDP in `mstsc`, SSH in Windows Terminal.
+    /// RDP in `mstsc`, SSH in Windows Terminal, web pages in the browser as always.
     fn open_external(&mut self, host: Host) {
         match host.protocol {
             Protocol::Rdp => self.open_rdp_external(host),
             Protocol::Ssh => self.open_ssh_external(host),
+            Protocol::Web => self.open_web(host),
         }
     }
 
@@ -890,6 +915,11 @@ impl HostConApp {
         }
     }
 
+    /// Opens the host's page in the default browser: web hosts never get a tab.
+    fn open_web(&mut self, host: Host) {
+        self.launcher.open_web(WebJob { host });
+    }
+
     /// Hands the host to `mstsc` with the user and password of its profile, if it has one.
     fn open_rdp_external(&mut self, host: Host) {
         let login = self.rdp_login(&host);
@@ -975,8 +1005,12 @@ impl HostConApp {
                         }
                         self.persist();
                         // A new connection with no profile, not even from its folder: offer
-                        // to save user and password for it right away.
-                        if form.id.is_none() && self.catalog.effective_credential(id).is_none() {
+                        // to save user and password for it right away. Not for a web page:
+                        // the browser keeps its own.
+                        if form.id.is_none()
+                            && form.protocol != Protocol::Web
+                            && self.catalog.effective_credential(id).is_none()
+                        {
                             self.dialog = Some(Dialog::QuickProfile(QuickProfileForm {
                                 host: id,
                                 user: String::new(),
@@ -1375,6 +1409,7 @@ mod tests {
     impl Launcher for Scripted {
         fn open_rdp(&mut self, _job: RdpJob) {}
         fn open_ssh(&mut self, _job: SshJob) {}
+        fn open_web(&mut self, _job: WebJob) {}
         fn embed_rdp(
             &mut self,
             _job: RdpJob,
@@ -2030,7 +2065,7 @@ mod tests {
         let saved = add_host(&mut app, "srv", "h");
 
         let host = view::quick_connect("ssh root@web.lab.test:2222").unwrap();
-        app.apply(Action::QuickConnect(host));
+        app.apply(Action::QuickConnect(Box::new(host)));
         let job = recorded_ssh(&recorder);
         assert_eq!(
             (
@@ -2054,7 +2089,9 @@ mod tests {
 
         // Two at once get different ids; closing one keeps the other.
         for text in ["rdp 10.0.0.5", "rdp 10.0.0.6"] {
-            app.apply(Action::QuickConnect(view::quick_connect(text).unwrap()));
+            app.apply(Action::QuickConnect(Box::new(
+                view::quick_connect(text).unwrap(),
+            )));
         }
         assert_eq!(app.tabs.len(), 2);
         assert_ne!(app.tabs[0].host, app.tabs[1].host);

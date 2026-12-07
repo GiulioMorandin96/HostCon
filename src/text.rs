@@ -43,6 +43,7 @@ pub const FIELD_CREDENTIAL: &str = "Profilo credenziali";
 pub const FIELD_NOTES: &str = "Note";
 pub const FIELD_FAVORITE: &str = "Tra i preferiti";
 pub const ADDRESS_HINT: &str = "nome o indirizzo IP";
+pub const WEB_ADDRESS_HINT: &str = "nome, IP o indirizzo completo (https://…)";
 
 pub const PROFILES: &str = "Credenziali";
 pub const PROFILES_INTRO: &str =
@@ -78,8 +79,12 @@ pub fn import_title(mremoteng: bool) -> &'static str {
     }
 }
 
-pub fn import_hosts(rdp: usize, ssh: usize) -> String {
-    format!("Connessioni: {} ({rdp} RDP, {ssh} SSH)", rdp + ssh)
+pub fn import_hosts(rdp: usize, ssh: usize, web: usize) -> String {
+    let total = rdp + ssh + web;
+    match web {
+        0 => format!("Connessioni: {total} ({rdp} RDP, {ssh} SSH)"),
+        _ => format!("Connessioni: {total} ({rdp} RDP, {ssh} SSH, {web} web)"),
+    }
 }
 
 pub fn import_folders(folders: usize, into: Option<&str>) -> String {
@@ -200,11 +205,12 @@ pub fn protocol(protocol: Protocol) -> &'static str {
     match protocol {
         Protocol::Rdp => "RDP",
         Protocol::Ssh => "SSH",
+        Protocol::Web => "Web",
     }
 }
 
-pub fn default_port_hint(protocol: Protocol) -> String {
-    format!("{} (di serie)", protocol.default_port())
+pub fn default_port_hint(port: u16) -> String {
+    format!("{port} (di serie)")
 }
 
 pub fn copy_of(name: &str) -> String {
@@ -292,6 +298,9 @@ pub fn model_error(error: &ModelError) -> String {
         ModelError::UnknownFolder(_) => "La cartella non esiste più.".to_owned(),
         ModelError::UnknownHost(_) => "La connessione non esiste più.".to_owned(),
         ModelError::DuplicateId(_) => "L'elenco delle connessioni è incoerente.".to_owned(),
+        ModelError::BadWebAddress => {
+            "Indirizzo web non valido: per esempio https://nas.lab.test:5001/admin.".to_owned()
+        }
     }
 }
 
@@ -338,6 +347,9 @@ pub const SSH_USER_HINT: &str = "dal profilo, o da OpenSSH";
 pub const FIELD_SSH_KEY: &str = "Chiave privata";
 pub const SSH_KEY_HINT: &str = "percorso del file; vuoto = OpenSSH sceglie";
 pub const GATEWAY_HINT: &str = "nessuno";
+pub const WEB_HTTP: &str = "HTTP non cifrato (non HTTPS)";
+pub const FIELD_WEB_PATH: &str = "Percorso";
+pub const WEB_PATH_HINT: &str = "per esempio /admin; vuoto = pagina iniziale";
 
 pub fn profile_not_here(name: &str) -> String {
     format!("Il profilo «{name}» non è in questo PC: Desktop remoto chiederà utente e password.")
@@ -371,6 +383,7 @@ pub fn session_failed(host: &str, error: &SessionError) -> String {
         SessionError::Embed(error) => {
             format!("il controllo Desktop remoto non si è avviato ({error}).")
         }
+        SessionError::Browser(error) => format!("impossibile aprire il browser ({error})."),
     };
     format!("{host}: {reason}")
 }

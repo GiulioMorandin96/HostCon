@@ -228,7 +228,7 @@ fn dashboard(app: &mut HostConApp, root: &mut egui::Ui, actions: &mut Vec<Action
             // `rdp 10.0.0.5`, `ssh root@host`: Enter connects to it rather than to a result.
             if enter {
                 if let Some(host) = view::quick_connect(&app.search) {
-                    actions.push(Action::QuickConnect(host));
+                    actions.push(Action::QuickConnect(Box::new(host)));
                 } else if let Some(first) =
                     view::visible_hosts(&app.catalog, app.filter, &app.search).first()
                 {
@@ -247,7 +247,7 @@ fn dashboard(app: &mut HostConApp, root: &mut egui::Ui, actions: &mut Vec<Action
         let has_quick = quick.is_some();
         if let Some(host) = quick {
             if ui.button(text::quick_connect(&host.name)).clicked() {
-                actions.push(Action::QuickConnect(host));
+                actions.push(Action::QuickConnect(Box::new(host)));
             }
             ui.add_space(6.0);
         }
@@ -461,6 +461,7 @@ fn protocol_color(protocol: Protocol) -> Color32 {
     match protocol {
         Protocol::Rdp => Color32::from_rgb(0x3b, 0x82, 0xc4),
         Protocol::Ssh => Color32::from_rgb(0x3a, 0x9a, 0x5c),
+        Protocol::Web => Color32::from_rgb(0xc2, 0x7c, 0x2a),
     }
 }
 
@@ -605,6 +606,7 @@ fn import_preview(ui: &mut egui::Ui, plan: &Plan) {
     ui.label(text::import_hosts(
         plan.count(Protocol::Rdp),
         plan.count(Protocol::Ssh),
+        plan.count(Protocol::Web),
     ));
     ui.label(text::import_folders(
         plan.folders.len(),
@@ -701,7 +703,11 @@ fn host_form(ui: &mut egui::Ui, catalog: &Catalog, profiles: &[Profile], form: &
             let label = ui.label(text::FIELD_ADDRESS);
             ui.add(
                 egui::TextEdit::singleline(&mut form.address)
-                    .hint_text(text::ADDRESS_HINT)
+                    .hint_text(if form.protocol == Protocol::Web {
+                        text::WEB_ADDRESS_HINT
+                    } else {
+                        text::ADDRESS_HINT
+                    })
                     .desired_width(f32::INFINITY),
             )
             .labelled_by(label.id);
@@ -709,7 +715,7 @@ fn host_form(ui: &mut egui::Ui, catalog: &Catalog, profiles: &[Profile], form: &
 
             ui.label(text::FIELD_PROTOCOL);
             ui.horizontal(|ui| {
-                for protocol in [Protocol::Rdp, Protocol::Ssh] {
+                for protocol in [Protocol::Rdp, Protocol::Ssh, Protocol::Web] {
                     ui.selectable_value(&mut form.protocol, protocol, text::protocol(protocol));
                 }
             });
@@ -742,24 +748,28 @@ fn host_form(ui: &mut egui::Ui, catalog: &Catalog, profiles: &[Profile], form: &
             .spacing(vec2(12.0, 8.0))
             .show(ui, |ui| {
                 let label = ui.label(text::FIELD_PORT);
+                let port_hint = text::default_port_hint(form.default_port());
                 ui.add(
                     egui::TextEdit::singleline(&mut form.port)
-                        .hint_text(text::default_port_hint(form.protocol))
+                        .hint_text(port_hint)
                         .desired_width(110.0),
                 )
                 .labelled_by(label.id);
                 ui.end_row();
 
-                let label = ui.label(text::FIELD_CREDENTIAL);
-                credential_choice(
-                    ui,
-                    "host_credential",
-                    label.id,
-                    profiles,
-                    &mut form.credential,
-                    text::INHERIT_CREDENTIAL,
-                );
-                ui.end_row();
+                // A web page signs in through the browser.
+                if form.protocol != Protocol::Web {
+                    let label = ui.label(text::FIELD_CREDENTIAL);
+                    credential_choice(
+                        ui,
+                        "host_credential",
+                        label.id,
+                        profiles,
+                        &mut form.credential,
+                        text::INHERIT_CREDENTIAL,
+                    );
+                    ui.end_row();
+                }
 
                 ui.label(text::FIELD_NOTES);
                 ui.add(
@@ -814,6 +824,21 @@ fn host_form(ui: &mut egui::Ui, catalog: &Catalog, profiles: &[Profile], form: &
                             .desired_width(f32::INFINITY),
                     )
                     .labelled_by(label.id);
+                    ui.end_row();
+                }
+
+                if form.protocol == Protocol::Web {
+                    let label = ui.label(text::FIELD_WEB_PATH);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut form.web_path)
+                            .hint_text(text::WEB_PATH_HINT)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(label.id);
+                    ui.end_row();
+
+                    ui.label("");
+                    ui.checkbox(&mut form.web_http, text::WEB_HTTP);
                     ui.end_row();
                 }
             });
