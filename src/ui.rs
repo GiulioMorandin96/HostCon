@@ -140,8 +140,9 @@ fn shortcuts(app: &mut HostConApp, root: &mut egui::Ui, actions: &mut Vec<Action
     }
 }
 
-/// Dashboard, the tabs, and on the right what can be done with the session in front. No
-/// tooltips here: they would open under the session window.
+/// Dashboard and the commands of the whole app, the tabs, and on the right what can be done
+/// with the session in front. No tooltips while a session is in front: they would open under
+/// the session window. The commands open dialogs, which hide the session window.
 fn tab_strip(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
         if ui
@@ -149,6 +150,21 @@ fn tab_strip(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
             .clicked()
         {
             actions.push(Action::ShowDashboard);
+        }
+        if ui.button(text::PROFILES).clicked() {
+            actions.push(Action::ShowProfiles);
+        }
+        let import = ui.add_enabled(!app.importing(), egui::Button::new(text::IMPORT));
+        let import = if app.active.is_none() {
+            import.on_disabled_hover_text(text::IMPORT_READING)
+        } else {
+            import
+        };
+        if import.clicked() {
+            actions.push(Action::Import);
+        }
+        if ui.button(text::SETTINGS).clicked() {
+            actions.push(Action::ShowSettings);
         }
         for (index, tab) in app.tabs.iter().enumerate() {
             ui.separator();
@@ -333,26 +349,9 @@ fn side_list(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
                 });
             }
         });
-    ui.horizontal(|ui| {
-        if ui.button(text::NEW_FOLDER).clicked() {
-            folder_actions.push(Action::NewFolder(None));
-        }
-        if ui.button(text::PROFILES).clicked() {
-            folder_actions.push(Action::ShowProfiles);
-        }
-    });
-    ui.horizontal(|ui| {
-        let import = ui.add_enabled(!app.importing(), egui::Button::new(text::IMPORT));
-        if import
-            .on_disabled_hover_text(text::IMPORT_READING)
-            .clicked()
-        {
-            folder_actions.push(Action::Import);
-        }
-        if ui.button(text::SETTINGS).clicked() {
-            folder_actions.push(Action::ShowSettings);
-        }
-    });
+    if ui.button(text::NEW_FOLDER).clicked() {
+        folder_actions.push(Action::NewFolder(None));
+    }
     actions.extend(folder_actions);
 }
 

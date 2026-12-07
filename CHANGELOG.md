@@ -2,6 +2,10 @@
 
 Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa l'app.
 
+## Non ancora rilasciato
+
+- «Credenziali», «Importa…» e «Impostazioni» sono passati dalla colonna di sinistra alla barra in alto, accanto a «Dashboard»: si raggiungono anche con una sessione in primo piano. A sinistra restano tutti, preferiti e cartelle, con «Nuova cartella» (#41).
+
 ## 0.1.0 — 2026-12-07
 
 La prima versione da installare.
