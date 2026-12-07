@@ -161,6 +161,7 @@ impl Reader {
             "SSH1" | "SSH2" => Protocol::Ssh,
             "HTTP" | "HTTPS" => Protocol::Web,
             "TELNET" => Protocol::Telnet,
+            "VNC" => Protocol::Vnc,
             _ => {
                 self.skip(name, SkipReason::Protocol(kind));
                 return;
@@ -209,7 +210,7 @@ impl Reader {
             Protocol::Ssh => {
                 host.ssh.user = Some(user.clone()).filter(|u| !u.is_empty());
             }
-            Protocol::Web | Protocol::Telnet => {}
+            Protocol::Web | Protocol::Telnet | Protocol::Vnc => {}
         }
         let (login, user_without_password) = match (user.is_empty(), password) {
             // A web page signs in through the browser, Telnet on the remote side: their
@@ -256,7 +257,7 @@ mod tests {
         Username="root" Password="" Favorite="true" />
     <Node Name="Vuota" Type="Container" />
   </Node>
-  <Node Name="vnc" Type="Connection" Hostname="10.0.0.9" Protocol="VNC" Port="5900" />
+  <Node Name="raw" Type="Connection" Hostname="10.0.0.9" Protocol="RAW" Port="5900" />
   <Node Name="senza" Type="Connection" Hostname="" Protocol="RDP" />
   <Node Name="pc" Type="Connection" Hostname="pc.lab.test" Protocol="RDP" Username="mario" Password="non-leggibile" />
 </mrng:Connections>"#
@@ -361,8 +362,8 @@ mod tests {
             plan.skipped,
             [
                 Skipped {
-                    name: "vnc".into(),
-                    reason: SkipReason::Protocol("VNC".into())
+                    name: "raw".into(),
+                    reason: SkipReason::Protocol("RAW".into())
                 },
                 Skipped {
                     name: "senza".into(),

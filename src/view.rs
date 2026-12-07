@@ -58,6 +58,7 @@ pub fn quick_connect(query: &str) -> Option<Host> {
         "rdp" => Protocol::Rdp,
         "ssh" => Protocol::Ssh,
         "telnet" => Protocol::Telnet,
+        "vnc" => Protocol::Vnc,
         _ => return None,
     };
     let (user, rest) = match target.rsplit_once('@') {
@@ -218,7 +219,7 @@ mod tests {
             "srv-dc01",
             "rdp",
             "ssh web 22",
-            "vnc 10.0.0.5",
+            "ftp 10.0.0.5",
             "rdp user@host",
             "ssh host:99999",
             "ssh host:abc",

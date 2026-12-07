@@ -463,6 +463,7 @@ fn protocol_color(protocol: Protocol) -> Color32 {
         Protocol::Ssh => Color32::from_rgb(0x3a, 0x9a, 0x5c),
         Protocol::Web => Color32::from_rgb(0xc2, 0x7c, 0x2a),
         Protocol::Telnet => Color32::from_rgb(0x7a, 0x6a, 0xa8),
+        Protocol::Vnc => Color32::from_rgb(0x2a, 0x9a, 0xa0),
     }
 }
 
@@ -581,6 +582,16 @@ fn settings_form(ui: &mut egui::Ui, form: &mut SettingsForm) {
             .response
             .labelled_by(label.id);
     });
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        let label = ui.label(text::SETTING_VNC_VIEWER);
+        ui.add(
+            egui::TextEdit::singleline(&mut form.vnc_viewer)
+                .hint_text(text::SETTING_VNC_VIEWER_HINT)
+                .desired_width(320.0),
+        )
+        .labelled_by(label.id);
+    });
     ui.add_space(10.0);
     ui.strong(text::SHORTCUTS);
     egui::Grid::new("shortcuts")
@@ -604,11 +615,11 @@ fn import_preview(ui: &mut egui::Ui, plan: &Plan) {
     let mremoteng = plan.source == Source::MRemoteNg;
     ui.heading(text::import_title(mremoteng));
     ui.add_space(6.0);
-    ui.label(text::import_hosts(
-        plan.count(Protocol::Rdp),
-        plan.count(Protocol::Ssh),
-        plan.count(Protocol::Web),
-    ));
+    let counts: Vec<_> = Protocol::ALL
+        .into_iter()
+        .map(|p| (p, plan.count(p)))
+        .collect();
+    ui.label(text::import_hosts(&counts));
     ui.label(text::import_folders(
         plan.folders.len(),
         mremoteng.then_some(text::IMPORT_FOLDER),
@@ -716,12 +727,7 @@ fn host_form(ui: &mut egui::Ui, catalog: &Catalog, profiles: &[Profile], form: &
 
             ui.label(text::FIELD_PROTOCOL);
             ui.horizontal(|ui| {
-                for protocol in [
-                    Protocol::Rdp,
-                    Protocol::Ssh,
-                    Protocol::Telnet,
-                    Protocol::Web,
-                ] {
+                for protocol in Protocol::ALL {
                     ui.selectable_value(&mut form.protocol, protocol, text::protocol(protocol));
                 }
             });

@@ -1,8 +1,9 @@
 //! Opening sessions: RDP inside the main window (`rdp_embedded`) or in `mstsc`, SSH and
 //! Telnet in a terminal in a tab (`terminal`) or in Windows Terminal (or a console when it is
 //! missing). The external windows stay as the fallback. Web pages always open in the system
-//! browser. The work runs on a thread: the interface never waits for disk, the credential
-//! store or the programs started. What the user must know comes back as `Notice`s.
+//! browser, VNC hosts in an external viewer (`vnc`). The work runs on a thread: the interface
+//! never waits for disk, the credential store or the programs started. What the user must
+//! know comes back as `Notice`s.
 
 pub mod embedded;
 pub mod palette;
@@ -11,6 +12,7 @@ pub mod rdp_file;
 pub mod ssh_command;
 pub mod terminal;
 pub mod terminal_keys;
+pub mod vnc;
 
 use std::fmt;
 use std::os::windows::process::CommandExt;
@@ -66,10 +68,19 @@ pub struct WebJob {
     pub host: Host,
 }
 
+/// A VNC host to open in an external viewer.
+#[derive(Debug)]
+pub struct VncJob {
+    pub host: Host,
+    /// The viewer set in the settings; `None` looks for a known one.
+    pub viewer: Option<String>,
+}
+
 /// A job a `Recorder` has seen.
 #[derive(Debug)]
 pub enum Job {
     Web(WebJob),
+    Vnc(VncJob),
     Rdp(RdpJob),
     /// RDP inside the main window.
     EmbeddedRdp(RdpJob),
@@ -90,6 +101,10 @@ pub enum SessionError {
     SshMissing,
     #[error("Telnet client (telnet.exe) is not installed")]
     TelnetMissing,
+    #[error("no VNC viewer is installed or set")]
+    VncViewerMissing,
+    #[error("cannot start the VNC viewer: {0}")]
+    VncStart(std::io::Error),
     #[error("{0}")]
     BadValue(#[from] BadValue),
     #[error("cannot start the terminal: {0}")]
@@ -130,6 +145,8 @@ pub trait Launcher {
     fn open_ssh(&mut self, job: SshJob);
     /// Opens the host's page in the default browser.
     fn open_web(&mut self, job: WebJob);
+    /// Opens the host in an external VNC viewer.
+    fn open_vnc(&mut self, job: VncJob);
     /// Starts an RDP session inside the main window. It must run on the interface thread.
     fn embed_rdp(
         &mut self,
@@ -169,6 +186,10 @@ impl Launcher for Recorder {
 
     fn open_web(&mut self, job: WebJob) {
         self.record(Job::Web(job));
+    }
+
+    fn open_vnc(&mut self, job: VncJob) {
+        self.record(Job::Vnc(job));
     }
 
     fn embed_rdp(
@@ -260,6 +281,20 @@ impl Launcher for ExternalLauncher {
         let waker = self.waker.clone();
         std::thread::spawn(move || {
             if let Err(error) = run_browser(&job.host.web_url()) {
+                let host = job.host.name;
+                let _ = sender.send(Notice::Failed { host, error });
+                if let Some(wake) = &waker {
+                    wake();
+                }
+            }
+        });
+    }
+
+    fn open_vnc(&mut self, job: VncJob) {
+        let sender = self.sender.clone();
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            if let Err(error) = run_vnc(&job) {
                 let host = job.host.name;
                 let _ = sender.send(Notice::Failed { host, error });
                 if let Some(wake) = &waker {
@@ -419,6 +454,23 @@ fn run_browser(url: &str) -> Result<(), SessionError> {
         .map_err(SessionError::Browser)
 }
 
+/// Starts the VNC viewer on the host. It does not wait: the viewer lives on its own.
+fn run_vnc(job: &VncJob) -> Result<(), SessionError> {
+    let target = vnc::vnc_target(&job.host)?;
+    let program_dirs: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .collect();
+    let viewer = vnc::find_viewer(job.viewer.as_deref(), &program_dirs, Path::exists)
+        .ok_or(SessionError::VncViewerMissing)?;
+    Command::new(viewer)
+        .arg(target)
+        .spawn()
+        .map(drop)
+        .map_err(SessionError::VncStart)
+}
+
 /// The Windows Telnet client, an optional feature that is off by default.
 fn telnet_program() -> Result<PathBuf, SessionError> {
     let telnet = system32().join("telnet.exe");
@@ -547,6 +599,28 @@ mod tests {
                 assert!(!system32().join("telnet.exe").exists());
             }
         }
+    }
+
+    #[test]
+    fn the_vnc_viewer_starts_with_the_target_or_says_why_not() {
+        let host = Host::new("pc", "pc.lab.test", Protocol::Vnc);
+        // A harmless stand-in for a viewer: it gets `pc.lab.test::5900` and exits.
+        let stand_in = system32().join("where.exe");
+        let job = VncJob {
+            host: host.clone(),
+            viewer: Some(stand_in.to_string_lossy().into_owned()),
+        };
+        assert!(run_vnc(&job).is_ok());
+        let job = VncJob {
+            host: host.clone(),
+            viewer: Some(r"C:\non-esiste\viewer.exe".into()),
+        };
+        assert!(matches!(run_vnc(&job), Err(SessionError::VncStart(_))));
+        let job = VncJob {
+            host: Host::new("pc", "-config x", Protocol::Vnc),
+            viewer: Some(stand_in.to_string_lossy().into_owned()),
+        };
+        assert!(matches!(run_vnc(&job), Err(SessionError::BadValue(_))));
     }
 
     #[test]

@@ -79,12 +79,15 @@ pub fn import_title(mremoteng: bool) -> &'static str {
     }
 }
 
-pub fn import_hosts(rdp: usize, ssh: usize, web: usize) -> String {
-    let total = rdp + ssh + web;
-    match web {
-        0 => format!("Connessioni: {total} ({rdp} RDP, {ssh} SSH)"),
-        _ => format!("Connessioni: {total} ({rdp} RDP, {ssh} SSH, {web} web)"),
-    }
+/// "Connessioni: 3 (2 RDP, 1 SSH)": RDP and SSH always, the other protocols when present.
+pub fn import_hosts(counts: &[(Protocol, usize)]) -> String {
+    let total: usize = counts.iter().map(|(_, n)| n).sum();
+    let parts: Vec<String> = counts
+        .iter()
+        .filter(|(p, n)| *n > 0 || matches!(p, Protocol::Rdp | Protocol::Ssh))
+        .map(|(p, n)| format!("{n} {}", protocol(*p)))
+        .collect();
+    format!("Connessioni: {total} ({})", parts.join(", "))
 }
 
 pub fn import_folders(folders: usize, into: Option<&str>) -> String {
@@ -207,6 +210,7 @@ pub fn protocol(protocol: Protocol) -> &'static str {
         Protocol::Ssh => "SSH",
         Protocol::Web => "Web",
         Protocol::Telnet => "Telnet",
+        Protocol::Vnc => "VNC",
     }
 }
 
@@ -246,6 +250,8 @@ pub const SETTING_REACHABILITY_HINT: &str = "Ogni minuto, mentre si vede la Dash
      aprire la porta di ogni host (senza accedere) e mette un pallino sul riquadro: pieno se \
      risponde, vuoto se no. Spento, non parte nessun controllo.";
 pub const SETTING_THEME: &str = "Tema";
+pub const SETTING_VNC_VIEWER: &str = "Visualizzatore VNC";
+pub const SETTING_VNC_VIEWER_HINT: &str = "vuoto = cerca TightVNC, TigerVNC, RealVNC o UltraVNC";
 pub const SHORTCUTS: &str = "Scorciatoie da tastiera";
 /// Key and what it does; in a session window (RDP) the keys go to the remote PC.
 pub const SHORTCUT_LIST: [(&str, &str); 6] = [
@@ -256,8 +262,8 @@ pub const SHORTCUT_LIST: [(&str, &str); 6] = [
     ("Ctrl+F4", "chiude la scheda"),
     ("Ctrl+,", "impostazioni"),
 ];
-pub const SHORTCUTS_NOTE: &str = "Connessione al volo: nella ricerca «rdp indirizzo» oppure \
-     «ssh utente@host», poi Invio; non si salva nulla.\nCon un terminale davanti Ctrl+K, Ctrl+N \
+pub const SHORTCUTS_NOTE: &str = "Connessione al volo: nella ricerca «rdp indirizzo», \
+     «ssh utente@host», «telnet host» o «vnc host», poi Invio; non si salva nulla.\nCon un terminale davanti Ctrl+K, Ctrl+N \
      e Ctrl+, vanno al programma. In una sessione RDP tutti i tasti vanno al PC remoto: per \
      tornare qui si usa il mouse.";
 
@@ -369,6 +375,10 @@ pub fn session_failed(host: &str, error: &SessionError) -> String {
         SessionError::Start(error) => format!("impossibile avviare Desktop remoto ({error})."),
         SessionError::SshMissing => "il client SSH di Windows non è installato. Si aggiunge da Impostazioni › Sistema › Funzionalità facoltative › «Client OpenSSH».".to_owned(),
         SessionError::TelnetMissing => "il client Telnet di Windows non è installato. Si attiva da Pannello di controllo › Programmi › «Attiva o disattiva funzionalità di Windows» › «Client Telnet».".to_owned(),
+        SessionError::VncViewerMissing => format!("nessun visualizzatore VNC trovato. Installane uno (per esempio TightVNC o TigerVNC) oppure indica il programma in «{SETTINGS}» › «{SETTING_VNC_VIEWER}»."),
+        SessionError::VncStart(error) => {
+            format!("impossibile avviare il visualizzatore VNC ({error}). Controlla il programma in «{SETTINGS}».")
+        }
         SessionError::BadValue(BadValue::Address) => {
             "l'indirizzo non può cominciare con «-» né contenere spazi.".to_owned()
         }
@@ -399,4 +409,24 @@ pub const QUICK_PROFILE_INTRO: &str = "Salvate nell'archivio credenziali di Wind
 
 pub fn quick_profile_title(host: &str) -> String {
     format!("Credenziali per «{host}»")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_import_count_names_rdp_and_ssh_and_the_others_present() {
+        let counts = [
+            (Protocol::Rdp, 2),
+            (Protocol::Ssh, 0),
+            (Protocol::Telnet, 0),
+            (Protocol::Vnc, 1),
+            (Protocol::Web, 0),
+        ];
+        assert_eq!(
+            import_hosts(&counts),
+            "Connessioni: 3 (2 RDP, 0 SSH, 1 VNC)"
+        );
+    }
 }
