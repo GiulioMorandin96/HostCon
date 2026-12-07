@@ -63,3 +63,7 @@ panic = "abort"
 
 [dev-dependencies]
 egui_kittest = "0.38.0"
+
+[build-dependencies]
+# The icon and the version details of hostcon.exe (Windows resources), at build time only.
+winresource = "0.1.34"
