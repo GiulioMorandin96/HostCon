@@ -8,7 +8,7 @@ Si può ospitare il controllo RDP di Microsoft (`MsTscAx`, il motore di `mstsc.e
 
 ## Risposta in breve
 
-**Sì per la parte tecnica più incerta**: il controllo si crea, si pilota, si posiziona e parla con noi. **Resta da vedere a occhio una sessione vera** (immagine, tastiera), che richiede una password e quindi una prova fatta da Giulio.
+**Sì.** Il controllo si crea, si pilota, si posiziona e parla con noi, e una sessione vera verso un PC Windows 11 funziona dentro la finestra: immagine, tastiera, nascondi/mostra e chiusura, provati a mano da Giulio il 2026-12-07.
 
 ## Come è fatto
 
@@ -31,17 +31,19 @@ Si può ospitare il controllo RDP di Microsoft (`MsTscAx`, il motore di `mstsc.e
 | Arrivo fino all'autenticazione | ✅ | verso 127.0.0.2 il controllo si collega alla porta 3389 e apre la richiesta di credenziali |
 | Memoria | ✅ | ~100–110 MB in debug con il controllo caricato (finestra vuota: 87 MB in release) |
 
-## Cosa NON è stato verificato **[DA VERIFICARE]**
+## Prova a mano con una sessione vera (2026-12-07)
 
-Serve una sessione vera con password, quindi una prova a mano:
+Verso un PC Windows 11 in rete locale:
 
-1. ~~L'immagine del desktop remoto disegnata dentro la finestra~~ ✅ verificato il 2026-12-07 verso un PC Windows 11 in rete locale: `OnConnected`, `OnLoginComplete`, desktop visibile nell'area sotto la barra di egui (credenziali prese da quelle salvate in Windows per quell'host; ~340 MB in debug a sessione aperta).
-2. **La password passata dal campo** (`ClearTextPassword`) senza che Windows la richieda di nuovo.
-3. **Tastiera e fuoco**: scrivere nella sessione, Alt+Tab, tasto Windows, Ctrl+Alt+Fine; tornare ai campi di egui con un clic.
-4. **Nascondi/mostra** (casella «Mostra sessione», che simula il cambio di scheda) a sessione aperta.
-5. **Chiusura** della finestra a sessione aperta, senza blocchi.
+1. **Immagine del desktop remoto** dentro la finestra ✅ — `OnConnected`, `OnLoginComplete`, desktop visibile nell'area sotto la barra di egui (schermata). Circa 340 MB in debug a sessione aperta.
+2. **Credenziali** ✅ — senza nulla nei campi il controllo usa quelle salvate in Windows per l'host. La password scritta nel campo (`ClearTextPassword`): Giulio riferisce che funziona; da ricontrollare nella issue #8 con un host senza credenziali salvate.
+3. **Tastiera e fuoco** ✅ (riferito da Giulio: «funziona tutto»).
+4. **Nascondi/mostra** a sessione aperta ✅ (riferito da Giulio).
+5. **Chiusura** della finestra a sessione aperta ✅ (riferito da Giulio).
 
-Come provare:
+Un primo tentativo era fallito con il codice 516 («computer remoto non raggiungibile»): problema di rete in quel momento, non dello spike; pochi minuti dopo la stessa connessione è riuscita.
+
+Come riprovare:
 
 ```powershell
 cargo run --manifest-path D:\HostCon\spikes\rdp-embedded\Cargo.toml -- <host> <utente>
@@ -60,4 +62,4 @@ Poi scrivere la password nel campo e premere «Connetti».
 
 ## Decisione
 
-Si resta su **Rust** (ADR-0001) e sulla strada del controllo ActiveX (ADR-0002), salvo sorprese dalla prova a mano. Se i punti 1–5 passano, il marcatore [DA VERIFICARE] su RDP si toglie da `docs/analisi.md` e da ADR-0002 e si procede con la issue #8.
+Si resta su **Rust** (ADR-0001) e sulla strada del controllo ActiveX (ADR-0002): confermata. Il marcatore di ipotesi su RDP è stato tolto da `docs/analisi.md` e da ADR-0002. La versione vera si costruisce nella issue #8, ripartendo da `spikes/rdp-embedded/src/rdp.rs`.
