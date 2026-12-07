@@ -13,7 +13,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 toml = "1.2.3"
 # Windows credential store (CredRead/CredWrite): bindings only, no runtime weight.
-windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_UI_WindowsAndMessaging"] }
 
 [lints.rust]
 # Denied everywhere except the modules that declare it (`secrets`, later `session::rdp_embedded`).

@@ -2,6 +2,7 @@
 //! The library holds everything; `main.rs` only opens the window.
 
 pub mod app;
+pub mod askpass;
 pub mod model;
 pub mod secrets;
 pub mod session;

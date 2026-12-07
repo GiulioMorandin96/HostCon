@@ -1,18 +1,22 @@
-//! Opening sessions. Today: RDP in an external `mstsc` window (the fallback that stays even
-//! when sessions open in tabs). SSH and embedded RDP come later.
+//! Opening sessions in external windows: RDP in `mstsc`, SSH in Windows Terminal (or a console
+//! when it is missing). These stay as the fallback when sessions open in tabs.
 //! The work runs on a thread: the interface never waits for disk, the credential store or
-//! `mstsc`. What the user must know comes back as `Notice`s.
+//! the programs started. What the user must know comes back as `Notice`s.
 
 pub mod rdp_file;
+pub mod ssh_command;
 
 use std::fmt;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
+use crate::askpass;
 use crate::model::Host;
 use crate::secrets::{self, RdpLogin, SecretsError};
+use ssh_command::BadValue;
 
 /// User and password for one connection. The password is never printed.
 pub struct Login {
@@ -36,6 +40,24 @@ pub struct RdpJob {
     pub login: Option<Login>,
 }
 
+/// Everything needed to open one SSH connection.
+#[derive(Debug)]
+pub struct SshJob {
+    pub host: Host,
+    /// The user to sign in as; `None` lets OpenSSH choose (`~/.ssh/config`, Windows user).
+    pub user: Option<String>,
+    /// Credential profile whose password `ssh` gets when it asks (see `askpass`); only its
+    /// name travels, in the environment of `ssh`.
+    pub password_profile: Option<String>,
+}
+
+/// A job a `Recorder` has seen.
+#[derive(Debug)]
+pub enum Job {
+    Rdp(RdpJob),
+    Ssh(SshJob),
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
     #[error("credential store: {0}")]
@@ -44,6 +66,12 @@ pub enum SessionError {
     File(std::io::Error),
     #[error("cannot start mstsc.exe: {0}")]
     Start(std::io::Error),
+    #[error("OpenSSH client (ssh.exe) is not installed")]
+    SshMissing,
+    #[error("{0}")]
+    BadValue(#[from] BadValue),
+    #[error("cannot start the terminal: {0}")]
+    StartTerminal(std::io::Error),
 }
 
 /// Something to tell the user about a connection, named by its host.
@@ -62,6 +90,7 @@ pub enum Notice {
 /// Opens sessions. `ExternalLauncher` is the real one; tests use `Recorder`.
 pub trait Launcher {
     fn open_rdp(&mut self, job: RdpJob);
+    fn open_ssh(&mut self, job: SshJob);
     /// Notices collected since the last call.
     fn notices(&mut self) -> Vec<Notice>;
     /// Called by the launcher's threads when a notice arrives, to wake the interface.
@@ -71,14 +100,24 @@ pub trait Launcher {
 /// Remembers the jobs instead of opening anything.
 #[derive(Clone, Default)]
 pub struct Recorder {
-    pub jobs: Arc<Mutex<Vec<RdpJob>>>,
+    pub jobs: Arc<Mutex<Vec<Job>>>,
+}
+
+impl Recorder {
+    fn record(&self, job: Job) {
+        if let Ok(mut jobs) = self.jobs.lock() {
+            jobs.push(job);
+        }
+    }
 }
 
 impl Launcher for Recorder {
     fn open_rdp(&mut self, job: RdpJob) {
-        if let Ok(mut jobs) = self.jobs.lock() {
-            jobs.push(job);
-        }
+        self.record(Job::Rdp(job));
+    }
+
+    fn open_ssh(&mut self, job: SshJob) {
+        self.record(Job::Ssh(job));
     }
 
     fn notices(&mut self) -> Vec<Notice> {
@@ -130,6 +169,20 @@ impl Launcher for ExternalLauncher {
         std::thread::spawn(move || {
             for notice in run_mstsc(job, &file) {
                 let _ = sender.send(notice);
+                if let Some(wake) = &waker {
+                    wake();
+                }
+            }
+        });
+    }
+
+    fn open_ssh(&mut self, job: SshJob) {
+        let sender = self.sender.clone();
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            let host = job.host.name.clone();
+            if let Err(error) = run_ssh(job) {
+                let _ = sender.send(Notice::Failed { host, error });
                 if let Some(wake) = &waker {
                     wake();
                 }
@@ -201,10 +254,69 @@ fn run_mstsc(job: RdpJob, file: &Path) -> Vec<Notice> {
     notices
 }
 
+/// Starts `ssh.exe` in a new Windows Terminal tab, or in a console of its own. It does not
+/// wait: the terminal lives on its own.
+fn run_ssh(job: SshJob) -> Result<(), SessionError> {
+    let ssh = system32().join("OpenSSH").join("ssh.exe");
+    if !ssh.exists() {
+        return Err(SessionError::SshMissing);
+    }
+    let saved_password = job.password_profile.is_some();
+    let args = ssh_command::ssh_args(&job.host, job.user.as_deref(), saved_password)?;
+    let mut command = match windows_terminal() {
+        // Windows Terminal hands this process's environment to the new tab.
+        Some(wt) => {
+            let mut command = Command::new(wt);
+            command.args(ssh_command::windows_terminal_args(
+                &job.host.name,
+                &ssh.to_string_lossy(),
+                &args,
+            ));
+            command
+        }
+        None => {
+            let mut command = Command::new(&ssh);
+            command.args(&args).creation_flags(CREATE_NEW_CONSOLE);
+            command
+        }
+    };
+    if let Some(profile) = &job.password_profile
+        && let Ok(hostcon) = std::env::current_exe()
+    {
+        // ssh asks HostCon itself (see `askpass`), even with a terminal at hand.
+        command
+            .env("SSH_ASKPASS", hostcon)
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            .env(askpass::PROFILE_VARIABLE, profile);
+    }
+    command
+        .spawn()
+        .map(drop)
+        .map_err(SessionError::StartTerminal)
+}
+
+/// Win32 `CREATE_NEW_CONSOLE`: the console program gets a window of its own.
+const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+
+/// Windows Terminal's command, if installed for this user. It is an app alias: a link that
+/// `exists()` may not follow, so only the link itself is checked.
+fn windows_terminal() -> Option<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    let wt = Path::new(&local)
+        .join("Microsoft")
+        .join("WindowsApps")
+        .join("wt.exe");
+    std::fs::symlink_metadata(&wt).ok().map(|_| wt)
+}
+
+fn system32() -> PathBuf {
+    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    Path::new(&windows).join("System32")
+}
+
 /// The system copy of `mstsc.exe`, not whatever a `PATH` entry might offer.
 fn mstsc_path() -> PathBuf {
-    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-    Path::new(&windows).join("System32").join("mstsc.exe")
+    system32().join("mstsc.exe")
 }
 
 fn remove_rdp_files(dir: &Path) {

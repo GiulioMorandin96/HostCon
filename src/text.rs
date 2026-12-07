@@ -4,6 +4,7 @@
 use crate::model::{ModelError, Protocol};
 use crate::secrets::SecretsError;
 use crate::session::SessionError;
+use crate::session::ssh_command::BadValue;
 
 pub const DASHBOARD: &str = "Dashboard";
 pub const SEARCH_HINT: &str = "Cerca… (Ctrl+K)";
@@ -152,6 +153,11 @@ pub const RDP_CLIPBOARD: &str = "Appunti condivisi";
 pub const RDP_REPLACE_SAVED: &str = "Usa sempre il profilo";
 pub const RDP_REPLACE_SAVED_HINT: &str = "Se Windows ha già una password salvata per questo host (per esempio con «Ricorda credenziali»), HostCon la toglie da Gestione credenziali e usa quella del profilo. La password tolta non si recupera.";
 pub const FIELD_GATEWAY: &str = "Gateway";
+pub const SSH_QUESTION_TITLE: &str = "HostCon — SSH";
+pub const FIELD_SSH_USER: &str = "Utente SSH";
+pub const SSH_USER_HINT: &str = "dal profilo, o da OpenSSH";
+pub const FIELD_SSH_KEY: &str = "Chiave privata";
+pub const SSH_KEY_HINT: &str = "percorso del file; vuoto = OpenSSH sceglie";
 pub const GATEWAY_HINT: &str = "nessuno";
 
 pub fn profile_not_here(name: &str) -> String {
@@ -169,6 +175,30 @@ pub fn session_failed(host: &str, error: &SessionError) -> String {
         SessionError::Credential(error) => secrets_error(error),
         SessionError::File(error) => format!("impossibile scrivere il file temporaneo ({error})."),
         SessionError::Start(error) => format!("impossibile avviare Desktop remoto ({error})."),
+        SessionError::SshMissing => "il client SSH di Windows non è installato. Si aggiunge da Impostazioni › Sistema › Funzionalità facoltative › «Client OpenSSH».".to_owned(),
+        SessionError::BadValue(BadValue::Address) => {
+            "l'indirizzo non può cominciare con «-» né contenere spazi.".to_owned()
+        }
+        SessionError::BadValue(BadValue::User) => {
+            "l'utente contiene caratteri non validi.".to_owned()
+        }
+        SessionError::BadValue(BadValue::Key) => {
+            "il percorso della chiave contiene caratteri non validi.".to_owned()
+        }
+        SessionError::StartTerminal(error) => {
+            format!("impossibile aprire il terminale ({error}).")
+        }
     };
     format!("{host}: {reason}")
+}
+
+pub fn profile_not_here_ssh(name: &str) -> String {
+    format!("Il profilo «{name}» non è in questo PC: la password la chiede SSH nel terminale.")
+}
+
+pub const NOT_NOW: &str = "Non ora";
+pub const QUICK_PROFILE_INTRO: &str = "Salvate nell'archivio credenziali di Windows come profilo di questa connessione. Si possono cambiare da «Credenziali».";
+
+pub fn quick_profile_title(host: &str) -> String {
+    format!("Credenziali per «{host}»")
 }

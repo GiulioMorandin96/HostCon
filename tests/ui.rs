@@ -6,17 +6,38 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use hostcon::app::HostConApp;
 use hostcon::model::{Catalog, Host, Protocol};
+use hostcon::session::{Job, Recorder};
 use hostcon::text;
 use hostcon::view::Filter;
 
 fn harness(catalog: Catalog) -> Harness<'static, HostConApp> {
-    let app = HostConApp::with_catalog(catalog, None);
+    harness_recording(catalog).0
+}
+
+/// A harness whose connections are recorded instead of opened.
+fn harness_recording(catalog: Catalog) -> (Harness<'static, HostConApp>, Recorder) {
+    let recorder = Recorder::default();
+    let app = HostConApp::with_catalog(catalog, None).with_launcher(Box::new(recorder.clone()));
     let mut harness = Harness::builder()
         .with_step_dt(0.05)
         .with_size(egui::vec2(1000.0, 640.0))
         .build_ui_state(|root, app: &mut HostConApp| app.frame(root), app);
     harness.run();
-    harness
+    (harness, recorder)
+}
+
+/// Names of the hosts opened so far, in order.
+fn opened(recorder: &Recorder) -> Vec<String> {
+    recorder
+        .jobs
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|job| match job {
+            Job::Rdp(job) => job.host.name.clone(),
+            Job::Ssh(job) => job.host.name.clone(),
+        })
+        .collect()
 }
 
 fn sample() -> Catalog {
@@ -60,8 +81,14 @@ fn a_connection_is_created_from_the_dialog() {
     harness.get_by_label(text::SAVE).click();
     harness.run();
 
+    // No profile yet: the small credentials window comes up; skipping it is allowed.
+    harness.get_by_label_contains("Credenziali per «srv-nuovo»");
+    harness.get_by_label(text::NOT_NOW).click();
+    harness.run();
+
     let app = harness.state();
     assert!(app.dialog.is_none());
+    assert_eq!(app.catalog.hosts()[0].credential, None);
     let host = &app.catalog.hosts()[0];
     assert_eq!(
         (host.name.as_str(), host.address.as_str()),
@@ -116,8 +143,8 @@ fn a_folder_is_created_and_filters_the_cards() {
 }
 
 #[test]
-fn double_click_opens_a_tab_and_the_dashboard_tab_goes_back() {
-    let mut harness = harness(sample());
+fn double_click_opens_the_connection_in_its_own_window() {
+    let (mut harness, recorder) = harness_recording(sample());
     harness
         .get_by_role_and_label(Role::Button, "web-01")
         .click();
@@ -127,14 +154,10 @@ fn double_click_opens_a_tab_and_the_dashboard_tab_goes_back() {
         .click();
     harness.run();
 
-    let app = harness.state();
-    assert_eq!((app.tabs.len(), app.active), (1, Some(0)));
-    harness.get_by_label_contains("segnaposto");
-
-    harness.get_by_label(text::DASHBOARD).click();
-    harness.run();
+    assert_eq!(opened(&recorder), ["web-01"]);
+    // The Dashboard stays in front: the session has a window of its own.
     assert_eq!(harness.state().active, None);
-    assert_eq!(harness.state().tabs.len(), 1);
+    harness.get_by_role_and_label(Role::Button, "srv-dc01");
 }
 
 #[test]
@@ -162,7 +185,7 @@ fn right_click_menu_edits_and_deletes() {
 
 #[test]
 fn ctrl_k_searches_and_enter_opens_the_first_result() {
-    let mut harness = harness(sample());
+    let (mut harness, recorder) = harness_recording(sample());
     harness.key_press_modifiers(Modifiers::CTRL, Key::K);
     harness.run();
     harness.get_by_role(Role::TextInput).type_text("web");
@@ -176,9 +199,7 @@ fn ctrl_k_searches_and_enter_opens_the_first_result() {
 
     harness.key_press(Key::Enter);
     harness.run();
-    let app = harness.state();
-    assert_eq!(app.tabs.len(), 1);
-    assert_eq!(app.tabs[0].title, "web-01");
+    assert_eq!(opened(&recorder), ["web-01"]);
 }
 
 #[test]
@@ -219,4 +240,45 @@ fn a_credential_profile_is_created_and_the_password_is_never_shown() {
     harness.get_by_label(text::CLOSE).click();
     harness.run();
     assert!(harness.state().dialog.is_none());
+}
+
+#[test]
+fn the_small_credentials_window_saves_a_profile_for_the_new_connection() {
+    let mut harness = harness(Catalog::default());
+    harness.get_by_label(text::NEW_HOST).click();
+    harness.run();
+    for (field, typed) in [
+        (text::FIELD_NAME, "nas"),
+        (text::FIELD_ADDRESS, "nas.lab.test"),
+    ] {
+        harness
+            .get_by_role_and_label(Role::TextInput, field)
+            .click();
+        harness.run();
+        harness
+            .get_by_role_and_label(Role::TextInput, field)
+            .type_text(typed);
+        harness.run();
+    }
+    harness.get_by_label(text::SAVE).click();
+    harness.run();
+
+    for (role, field, typed) in [
+        (Role::TextInput, text::FIELD_USER, "root"),
+        (Role::PasswordInput, text::FIELD_PASSWORD, "segreto-456"),
+    ] {
+        harness.get_by_role_and_label(role, field).click();
+        harness.run();
+        harness.get_by_role_and_label(role, field).type_text(typed);
+        harness.run();
+    }
+    assert!(harness.query_by_label_contains("segreto-456").is_none());
+    harness.get_by_label(text::SAVE).click();
+    harness.run();
+
+    let app = harness.state();
+    assert!(app.dialog.is_none());
+    assert_eq!(app.catalog.hosts()[0].credential.as_deref(), Some("nas"));
+    assert_eq!(app.profiles.len(), 1);
+    assert_eq!(app.profiles[0].user, "root");
 }
