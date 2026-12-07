@@ -97,3 +97,67 @@ pub fn paste(text: &str, bracketed: bool) -> Vec<u8> {
         text.into_bytes()
     }
 }
+
+/// The character a key gives with AltGr in the active keyboard layout (`@` for AltGr+ò on the
+/// Italian keyboard). egui drops that text because Windows reports AltGr as Ctrl+Alt.
+pub fn altgr_text(physical: Key, shift: bool) -> Option<String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyboardLayout, MAPVK_VSC_TO_VK_EX, MapVirtualKeyExW, ToUnicodeEx, VK_CONTROL,
+        VK_LCONTROL, VK_LMENU, VK_MENU, VK_RMENU, VK_SHIFT,
+    };
+    let scancode = scancode(physical)?;
+    let mut state = [0u8; 256];
+    for vk in [VK_CONTROL, VK_LCONTROL, VK_MENU, VK_LMENU, VK_RMENU] {
+        state[vk.0 as usize] = 0x80;
+    }
+    if shift {
+        state[VK_SHIFT.0 as usize] = 0x80;
+    }
+    let mut buffer = [0u16; 8];
+    // SAFETY: plain Win32 calls on the interface thread; `state` and `buffer` outlive them.
+    // Flag 4: do not change the keyboard state (no dead key left pending).
+    let written = unsafe {
+        let layout = GetKeyboardLayout(0);
+        let vk = MapVirtualKeyExW(scancode, MAPVK_VSC_TO_VK_EX, Some(layout));
+        ToUnicodeEx(vk, scancode, &state, &mut buffer, 4, Some(layout))
+    };
+    if written <= 0 {
+        return None;
+    }
+    let text = String::from_utf16_lossy(&buffer[..written as usize]);
+    text.chars().all(|c| !c.is_control()).then_some(text)
+}
+
+/// Scan code (set 1) of the key at this position of a US keyboard, as egui names it.
+fn scancode(key: Key) -> Option<u32> {
+    let row = |keys: &[Key], first: u32| {
+        keys.iter()
+            .position(|k| *k == key)
+            .map(|i| first + i as u32)
+    };
+    use Key::*;
+    row(
+        &[
+            Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, Num0, Minus, Equals,
+        ],
+        0x02,
+    )
+    .or_else(|| {
+        row(
+            &[Q, W, E, R, T, Y, U, I, O, P, OpenBracket, CloseBracket],
+            0x10,
+        )
+    })
+    .or_else(|| {
+        row(
+            &[A, S, D, F, G, H, J, K, L, Semicolon, Quote, Backtick],
+            0x1E,
+        )
+    })
+    .or_else(|| {
+        row(
+            &[Backslash, Z, X, C, V, B, N, M, Comma, Period, Slash],
+            0x2B,
+        )
+    })
+}

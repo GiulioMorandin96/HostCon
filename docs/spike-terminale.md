@@ -36,6 +36,24 @@ Con una modalità di prova senza finestra (`--check`): avvia il programma in Con
 | Riposo | ✅ | finestra aperta: CPU ferma per 5 s, nessun fotogramma; 90 MB di memoria |
 | Ultime righe di un programma che esce subito | ⚠️ | `cmd /c "echo uno & ver & echo fine"`: dopo «uno» il resto si perde. Vedi sotto |
 
+Poi con la finestra vera, premendo tasti veri (SendKeys di Windows, tastiera italiana: AltGr passa come Ctrl+Alt come da una tastiera fisica) e fotografando la finestra:
+
+| Punto | Esito | Come |
+|---|---|---|
+| Resa del testo | ✅ | font monospazio nitido, cursore a blocco |
+| Accentate | ✅ | `àèìòù` |
+| **AltGr** (`€ @ # [ ] { }`) | ✅ dopo correzione | prima mancavano tutti: egui scarta il testo quando è premuto Ctrl, e Windows segnala AltGr come Ctrl+Alt. Corretto chiedendo a Windows il carattere del tasto fisico con AltGr (`ToUnicodeEx`), con la tastiera attiva |
+| Ctrl+C | ✅ | interrompe `ping -t` |
+| Freccia su, Tab, Esc | ✅ | cronologia di `cmd`, completamento `cd s` → `cd src` |
+| Colori | ✅ | 16 colori, 256, 24 bit, sottolineato, corsivo, inverso |
+| Grassetto | ❌ | non si vede (manca il font grassetto) |
+| Ideogrammi, emoji | ❌ | quadratini: il font di egui non li ha |
+| Programma a tutto schermo | ✅ | `edit` di Windows: menu, barra di stato, frecce |
+| Ridimensionamento | ✅ | da 106×32 a 74×21 con `edit` aperto: si ridisegna alla nuova misura |
+| Cursore sopra un carattere | ⚠️ | il blocco copre il carattere: va disegnato in negativo |
+| **Ctrl+Q** | ✅ dopo correzione | chiudeva lo spike: egui ha Ctrl+Q come «esci» (e Ctrl +/− per lo zoom). Tolti nello spike; in HostCon è la Issue #23 |
+| Riposo | ✅ | a terminale fermo il contatore dei fotogrammi non sale; ultimo fotogramma 0,2–0,6 ms |
+
 ## Da provare a mano
 
 Avvio: dalla cartella `spikes/ssh-terminal`, `cargo run --release` (apre `cmd.exe`) oppure `cargo run --release -- ssh -- <host>`.

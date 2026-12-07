@@ -248,11 +248,19 @@ impl App {
                     }
                     egui::Event::Key {
                         key,
+                        physical_key,
                         pressed: true,
                         modifiers,
                         ..
                     } => {
-                        if modifiers.shift && matches!(key, egui::Key::PageUp | egui::Key::PageDown)
+                        let altgr = (modifiers.ctrl && modifiers.alt)
+                            .then(|| keys::altgr_text(physical_key.unwrap_or(key), modifiers.shift))
+                            .flatten();
+                        if let Some(text) = altgr {
+                            self.term.lock().scroll_display(Scroll::Bottom);
+                            self.send(text.into_bytes());
+                        } else if modifiers.shift
+                            && matches!(key, egui::Key::PageUp | egui::Key::PageDown)
                         {
                             let page = rows as i32;
                             let delta = if key == egui::Key::PageUp {
@@ -502,6 +510,12 @@ fn main() -> eframe::Result {
         "spike-ssh-terminal",
         options,
         Box::new(move |cc| {
+            // egui closes the app on Ctrl+Q and zooms on Ctrl+plus/minus: in a terminal those
+            // keys belong to the program.
+            cc.egui_ctx.options_mut(|o| {
+                o.quit_shortcuts.clear();
+                o.zoom_with_keyboard = false;
+            });
             let app = App::new(&cc.egui_ctx, program, args)?;
             Ok(Box::new(app))
         }),
