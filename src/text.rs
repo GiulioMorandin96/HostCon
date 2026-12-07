@@ -254,17 +254,21 @@ pub const SETTING_VNC_VIEWER: &str = "Visualizzatore VNC";
 pub const SETTING_VNC_VIEWER_HINT: &str = "vuoto = cerca TightVNC, TigerVNC, RealVNC o UltraVNC";
 pub const SHORTCUTS: &str = "Scorciatoie da tastiera";
 /// Key and what it does; in a session window (RDP) the keys go to the remote PC.
-pub const SHORTCUT_LIST: [(&str, &str); 6] = [
+pub const SHORTCUT_LIST: [(&str, &str); 7] = [
     ("Ctrl+K", "cerca"),
     ("Invio", "nella ricerca, connette al primo risultato"),
     ("Ctrl+N", "nuova connessione"),
     ("Ctrl+Tab", "scheda successiva (con Maiusc: precedente)"),
     ("Ctrl+F4", "chiude la scheda"),
     ("Ctrl+,", "impostazioni"),
+    (
+        "Ctrl + / Ctrl −",
+        "ingrandisce o riduce l'interfaccia (Ctrl+0: normale)",
+    ),
 ];
 pub const SHORTCUTS_NOTE: &str = "Connessione al volo: nella ricerca «rdp indirizzo», \
-     «ssh utente@host», «telnet host» o «vnc host», poi Invio; non si salva nulla.\nCon un terminale davanti Ctrl+K, Ctrl+N \
-     e Ctrl+, vanno al programma. In una sessione RDP tutti i tasti vanno al PC remoto: per \
+     «ssh utente@host», «telnet host» o «vnc host», poi Invio; non si salva nulla.\nCon un terminale davanti Ctrl+K, Ctrl+N, \
+     Ctrl+, e Ctrl +/− vanno al programma. HostCon si chiude solo con la X della finestra. In una sessione RDP tutti i tasti vanno al PC remoto: per \
      tornare qui si usa il mouse.";
 
 pub fn theme(theme: crate::settings::Theme) -> &'static str {
