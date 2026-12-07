@@ -1,6 +1,6 @@
 //! Opening sessions: RDP inside the main window (`rdp_embedded`) or in `mstsc`, SSH in a
 //! terminal in a tab (`terminal`) or in Windows Terminal (or a console when it is missing).
-//! The external windows stay as the fallback. The work runs on a thread: the interface never
+//! The external windows stay as the fallback. Web pages always open in the system browser. The work runs on a thread: the interface never
 //! waits for disk, the credential store or the programs started. What the user must know
 //! comes back as `Notice`s.
 
@@ -59,9 +59,16 @@ pub struct SshJob {
     pub password_profile: Option<String>,
 }
 
+/// A web page to open in the system browser.
+#[derive(Debug)]
+pub struct WebJob {
+    pub host: Host,
+}
+
 /// A job a `Recorder` has seen.
 #[derive(Debug)]
 pub enum Job {
+    Web(WebJob),
     Rdp(RdpJob),
     /// RDP inside the main window.
     EmbeddedRdp(RdpJob),
@@ -88,6 +95,8 @@ pub enum SessionError {
     NoWindow,
     #[error("cannot start the RDP control: {0}")]
     Embed(String),
+    #[error("cannot open the browser: {0}")]
+    Browser(std::io::Error),
 }
 
 /// Where and how big an embedded session starts.
@@ -116,6 +125,8 @@ pub enum Notice {
 pub trait Launcher {
     fn open_rdp(&mut self, job: RdpJob);
     fn open_ssh(&mut self, job: SshJob);
+    /// Opens the host's page in the default browser.
+    fn open_web(&mut self, job: WebJob);
     /// Starts an RDP session inside the main window. It must run on the interface thread.
     fn embed_rdp(
         &mut self,
@@ -151,6 +162,10 @@ impl Launcher for Recorder {
 
     fn open_ssh(&mut self, job: SshJob) {
         self.record(Job::Ssh(job));
+    }
+
+    fn open_web(&mut self, job: WebJob) {
+        self.record(Job::Web(job));
     }
 
     fn embed_rdp(
@@ -229,6 +244,20 @@ impl Launcher for ExternalLauncher {
         std::thread::spawn(move || {
             let host = job.host.name.clone();
             if let Err(error) = run_ssh(job) {
+                let _ = sender.send(Notice::Failed { host, error });
+                if let Some(wake) = &waker {
+                    wake();
+                }
+            }
+        });
+    }
+
+    fn open_web(&mut self, job: WebJob) {
+        let sender = self.sender.clone();
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            if let Err(error) = run_browser(&job.host.web_url()) {
+                let host = job.host.name;
                 let _ = sender.send(Notice::Failed { host, error });
                 if let Some(wake) = &waker {
                     wake();
@@ -360,6 +389,25 @@ fn run_ssh(job: SshJob) -> Result<(), SessionError> {
         .map_err(SessionError::StartTerminal)
 }
 
+/// Hands an `http(s)://` address to the handler Windows has for it, the default browser,
+/// through `url.dll`. Not `cmd /c start`, where a shell would read `&` and `^`, and not
+/// `explorer.exe`, which drops addresses with a query (`?a=1`). Only web addresses get
+/// here: the handler would open a file path just as well.
+fn run_browser(url: &str) -> Result<(), SessionError> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(SessionError::Browser(std::io::Error::other(
+            "not a web address",
+        )));
+    }
+    Command::new(system32().join("rundll32.exe"))
+        .arg("url.dll,FileProtocolHandler")
+        .arg(url)
+        .spawn()
+        .and_then(|mut child| child.wait())
+        .map(drop)
+        .map_err(SessionError::Browser)
+}
+
 /// The system's OpenSSH client.
 fn ssh_program() -> Result<PathBuf, SessionError> {
     let ssh = system32().join("OpenSSH").join("ssh.exe");
@@ -448,6 +496,24 @@ mod tests {
         remove_rdp_files(&dir);
         assert!(!dir.join("old.rdp").exists() && dir.join("keep.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore = "opens the default browser"]
+    fn a_web_page_opens_in_the_default_browser() {
+        let mut host = Host::new("prova", "127.0.0.1", crate::model::Protocol::Web);
+        host.port = Some(8766);
+        host.web.http = true;
+        host.web.path = Some("/admin?a=1&b=2".into());
+        run_browser(&host.web_url()).unwrap();
+    }
+
+    #[test]
+    fn only_web_addresses_reach_explorer() {
+        assert!(matches!(
+            run_browser(r"C:\Windows"),
+            Err(SessionError::Browser(_))
+        ));
     }
 
     #[test]

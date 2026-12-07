@@ -17,16 +17,23 @@ pub type Id = u32;
 pub enum Protocol {
     Rdp,
     Ssh,
+    /// An administration page, opened in the system browser.
+    Web,
 }
 
 impl Protocol {
+    /// For `Web` the HTTPS port: see `Host::default_port` for plain HTTP.
     pub fn default_port(self) -> u16 {
         match self {
             Protocol::Rdp => 3389,
             Protocol::Ssh => 22,
+            Protocol::Web => 443,
         }
     }
 }
+
+/// Port of plain HTTP, the default of a web host that does not use HTTPS.
+pub const HTTP_PORT: u16 = 80;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +74,28 @@ pub struct Host {
     /// Only used by SSH hosts. Absent in the file when empty.
     #[serde(default, skip_serializing_if = "SshOptions::is_default")]
     pub ssh: SshOptions,
+    /// Only used by web hosts. Absent in the file when empty.
+    #[serde(default, skip_serializing_if = "WebOptions::is_default")]
+    pub web: WebOptions,
+}
+
+/// The parts of a web address besides host and port. Never a user or a password: the
+/// browser keeps those.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct WebOptions {
+    /// Plain HTTP instead of HTTPS.
+    #[serde(skip_serializing_if = "is_false")]
+    pub http: bool,
+    /// What follows the host, e.g. `/admin/`; `None` for the start page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+impl WebOptions {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// SSH settings that `~/.ssh/config` cannot know per HostCon host. Everything else (agent,
@@ -156,12 +185,107 @@ impl Host {
             notes: String::new(),
             rdp: RdpOptions::default(),
             ssh: SshOptions::default(),
+            web: WebOptions::default(),
+        }
+    }
+
+    /// The default port of the protocol; 80 for a web host on plain HTTP.
+    pub fn default_port(&self) -> u16 {
+        if self.protocol == Protocol::Web && self.web.http {
+            HTTP_PORT
+        } else {
+            self.protocol.default_port()
         }
     }
 
     pub fn effective_port(&self) -> u16 {
-        self.port.unwrap_or_else(|| self.protocol.default_port())
+        self.port.unwrap_or_else(|| self.default_port())
     }
+
+    /// The page a web host opens, e.g. `https://nas.lab.test:5001/admin/`. The port is
+    /// written only when it is not the default one of the scheme.
+    pub fn web_url(&self) -> String {
+        let scheme = if self.web.http { "http" } else { "https" };
+        let address = if self.address.contains(':') && !self.address.starts_with('[') {
+            format!("[{}]", self.address)
+        } else {
+            self.address.clone()
+        };
+        let port = match self.port {
+            Some(port) if port != self.default_port() => format!(":{port}"),
+            _ => String::new(),
+        };
+        let path = self.web.path.as_deref().unwrap_or("/");
+        format!("{scheme}://{address}{port}{}", encode_unsafe(path))
+    }
+}
+
+/// Percent-encodes what has no place in a URL as typed (spaces, quotes, control characters),
+/// so that the address reaches the browser in one piece.
+fn encode_unsafe(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() || c.is_whitespace() || matches!(c, '"' | '<' | '>' | '`') {
+            let mut buf = [0; 4];
+            for byte in c.encode_utf8(&mut buf).bytes() {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// A web address split into the fields of a host: `https://admin:pw@nas:5001/ui` gives
+/// `nas`, port 5001, path `/ui`. The user and password are dropped, never kept.
+#[derive(Debug, PartialEq, Eq)]
+struct WebAddress {
+    http: Option<bool>,
+    address: String,
+    port: Option<u16>,
+    path: Option<String>,
+}
+
+fn split_web_address(text: &str) -> Result<WebAddress, ModelError> {
+    let (http, rest) = match text.split_once("://") {
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("http") => (Some(true), rest),
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("https") => (Some(false), rest),
+        Some(_) => return Err(ModelError::BadWebAddress),
+        None => (None, text),
+    };
+    let (authority, path) = match rest.find(['/', '?', '#']) {
+        Some(at) => (&rest[..at], Some(&rest[at..])),
+        None => (rest, None),
+    };
+    // Whatever comes before `@` is a user and maybe a password: never stored.
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, a)| a);
+    let port = |p: &str| {
+        p.parse::<u16>()
+            .ok()
+            .filter(|p| *p != 0)
+            .ok_or(ModelError::BadWebAddress)
+    };
+    let (address, port) = if let Some(v6) = authority.strip_prefix('[') {
+        let (address, after) = v6.split_once(']').ok_or(ModelError::BadWebAddress)?;
+        match after.strip_prefix(':') {
+            Some(p) => (address, Some(port(p)?)),
+            None if after.is_empty() => (address, None),
+            None => return Err(ModelError::BadWebAddress),
+        }
+    } else {
+        match authority.split_once(':') {
+            Some((address, p)) if !p.contains(':') => (address, Some(port(p)?)),
+            // No port, or a bare IPv6 address.
+            _ => (authority, None),
+        }
+    };
+    Ok(WebAddress {
+        http,
+        address: address.to_owned(),
+        port,
+        path: path.map(str::to_owned),
+    })
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -178,6 +302,8 @@ pub enum ModelError {
     EmptyAddress,
     #[error("id {0} is used more than once")]
     DuplicateId(Id),
+    #[error("the web address is not valid")]
+    BadWebAddress,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -417,6 +543,11 @@ impl Catalog {
             .filter(|g| !g.is_empty());
         host.ssh.user = trimmed(host.ssh.user.take());
         host.ssh.key = trimmed(host.ssh.key.take());
+        if host.protocol == Protocol::Web {
+            check_web(host)?;
+        } else {
+            host.web = WebOptions::default();
+        }
         self.require_folder(host.folder)
     }
 
@@ -464,6 +595,39 @@ impl Catalog {
     }
 }
 
+/// Takes a pasted address apart (`https://nas:5001/ui` → address, port, path) and tidies
+/// the path. A scheme, port or path written in the address wins over the fields.
+fn check_web(host: &mut Host) -> Result<(), ModelError> {
+    let parts = split_web_address(&host.address)?;
+    if parts.address.is_empty() {
+        return Err(ModelError::EmptyAddress);
+    }
+    host.address = parts.address;
+    if let Some(http) = parts.http {
+        host.web.http = http;
+    }
+    if parts.port.is_some() {
+        host.port = parts.port;
+    }
+    if parts.path.is_some() {
+        host.web.path = parts.path;
+    }
+    host.web.path = trimmed(host.web.path.take())
+        .map(|p| {
+            if p.starts_with(['/', '?', '#']) {
+                p
+            } else {
+                format!("/{p}")
+            }
+        })
+        .filter(|p| p != "/");
+    // The default port of the scheme is the same as none.
+    if host.port == Some(host.default_port()) {
+        host.port = None;
+    }
+    Ok(())
+}
+
 /// Profile names compare without case, like targets in the Windows credential store.
 fn same_profile(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
@@ -506,6 +670,75 @@ mod tests {
         host.port = Some(2222);
         assert_eq!(host.effective_port(), 2222);
         assert_eq!(Host::new("a", "b", Protocol::Rdp).effective_port(), 3389);
+    }
+
+    #[test]
+    fn a_web_host_defaults_to_https_and_plain_http_to_port_80() {
+        let mut host = Host::new("nas", "nas.lab.test", Protocol::Web);
+        assert_eq!(host.effective_port(), 443);
+        assert_eq!(host.web_url(), "https://nas.lab.test/");
+        host.web.http = true;
+        assert_eq!(host.effective_port(), 80);
+        assert_eq!(host.web_url(), "http://nas.lab.test/");
+        host.port = Some(8080);
+        host.web.path = Some("/admin page/".into());
+        assert_eq!(host.web_url(), "http://nas.lab.test:8080/admin%20page/");
+    }
+
+    #[test]
+    fn a_web_url_brackets_ipv6_addresses() {
+        let mut host = Host::new("fw", "fe80::1", Protocol::Web);
+        host.port = Some(8443);
+        assert_eq!(host.web_url(), "https://[fe80::1]:8443/");
+    }
+
+    #[test]
+    fn a_pasted_web_address_is_split_and_loses_its_credentials() {
+        let mut catalog = Catalog::default();
+        let host = Host::new(
+            "nas",
+            " http://admin:segreto@nas.lab.test:5001/ui?x=1 ",
+            Protocol::Web,
+        );
+        let id = catalog.add_host(host).unwrap();
+        let host = catalog.host(id).unwrap();
+        assert_eq!(host.address, "nas.lab.test");
+        assert_eq!(host.port, Some(5001));
+        assert!(host.web.http);
+        assert_eq!(host.web.path.as_deref(), Some("/ui?x=1"));
+        assert_eq!(host.web_url(), "http://nas.lab.test:5001/ui?x=1");
+        assert!(!format!("{host:?}").contains("segreto"));
+    }
+
+    #[test]
+    fn web_addresses_are_tidied_or_refused() {
+        let mut catalog = Catalog::default();
+        let mut add = |address: &str, path: Option<&str>| {
+            let mut host = Host::new("x", address, Protocol::Web);
+            host.web.path = path.map(str::to_owned);
+            catalog
+                .add_host(host)
+                .map(|id| catalog.host(id).cloned().unwrap())
+        };
+        let host = add("https://[fe80::1]:443", Some("ui")).unwrap();
+        assert_eq!((host.address.as_str(), host.port), ("fe80::1", None));
+        assert_eq!(host.web.path.as_deref(), Some("/ui"));
+        let host = add("router.lab.test", Some(" admin ")).unwrap();
+        assert_eq!(host.web_url(), "https://router.lab.test/admin");
+        let host = add("https://router.lab.test/", Some("/old")).unwrap();
+        assert_eq!(host.web.path, None);
+        assert_eq!(add("ftp://x", None), Err(ModelError::BadWebAddress));
+        assert_eq!(add("x:99999", None), Err(ModelError::BadWebAddress));
+        assert_eq!(add("https:///admin", None), Err(ModelError::EmptyAddress));
+    }
+
+    #[test]
+    fn web_options_are_dropped_by_other_protocols() {
+        let mut catalog = Catalog::default();
+        let mut host = Host::new("x", "h", Protocol::Ssh);
+        host.web.http = true;
+        let id = catalog.add_host(host).unwrap();
+        assert!(catalog.host(id).unwrap().web.is_default());
     }
 
     #[test]

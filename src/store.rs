@@ -254,6 +254,24 @@ mod tests {
     }
 
     #[test]
+    fn a_web_host_is_saved_and_read_back() {
+        let dir = TempDir::new("web");
+        let mut catalog = sample();
+        let mut nas = Host::new("nas", "http://nas.lab.test:5000/ui", Protocol::Web);
+        nas.notes = "Pannello".into();
+        catalog.add_host(nas).unwrap();
+        save(&dir.file(), &catalog).unwrap();
+        let text = fs::read_to_string(dir.file()).unwrap();
+        assert!(text.starts_with("version = 1\n"), "{text}");
+        assert!(text.contains("protocol = \"web\""), "{text}");
+        assert!(
+            text.contains("http = true") && text.contains("path = \"/ui\""),
+            "{text}"
+        );
+        assert_eq!(load(&dir.file()).unwrap(), catalog);
+    }
+
+    #[test]
     fn a_damaged_file_is_reported_and_not_overwritten() {
         let dir = TempDir::new("damaged");
         fs::write(dir.file(), "version = 1\n[[hosts]\nname = ").unwrap();
