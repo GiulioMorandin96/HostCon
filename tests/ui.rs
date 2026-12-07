@@ -4,7 +4,7 @@
 use eframe::egui::{self, Key, Modifiers, Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use hostcon::app::{Dialog, HostConApp};
+use hostcon::app::{Dialog, HostConApp, MessageKind};
 use hostcon::model::{Catalog, Host, Protocol};
 use hostcon::reachability::Reach;
 use hostcon::session::{Job, Recorder};
@@ -437,6 +437,12 @@ fn the_import_preview_says_what_comes_in_and_imports_on_confirm() {
     assert_eq!(names, ["Ufficio", "Magazzino"]);
     assert_eq!(app.catalog.hosts()[1].port, Some(3390));
     assert!(app.catalog.folders().is_empty());
+    // The outcome is news, not a problem: not in the error color, and × closes it.
+    assert_eq!(app.message.as_ref().unwrap().kind, MessageKind::Info);
+    harness.get_by_label_contains("Importate 2");
+    harness.get_by_label("×").click();
+    harness.run();
+    assert!(harness.state().message.is_none());
 }
 
 #[test]
