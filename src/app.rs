@@ -22,14 +22,16 @@ use crate::session::embedded::{
 };
 use crate::session::terminal::{GridSize, Terminal};
 use crate::session::{
-    ExternalLauncher, Launcher, Login, Notice, Placement, RdpJob, Recorder, SessionError, SshJob,
-    VncJob, WebJob,
+    ExternalLauncher, Launcher, Login, Notice, PageJob, Placement, RdpJob, Recorder, SessionError,
+    SshJob, VncJob, WebJob,
 };
 use crate::terminal_view::TerminalView;
 use crate::view::Filter;
 use crate::{store, text, ui};
 
 pub const APP_NAME: &str = "HostCon";
+/// Where the installer of each version is published (ADR-0007): only opened in the browser.
+const RELEASES_URL: &str = "https://github.com/GiulioMorandin96/HostCon/releases";
 
 /// How long the tab must keep its size before the remote desktop follows it.
 const RESIZE_DELAY: Duration = Duration::from_millis(400);
@@ -321,6 +323,8 @@ pub enum Action {
     /// Opens a connection typed in the search box, without saving it.
     QuickConnect(Box<Host>),
     ShowSettings,
+    /// Opens the page of the releases in the browser: HostCon never checks for updates itself.
+    OpenReleases,
     /// The next tab to the right, after the last one the Dashboard (Ctrl+Tab).
     NextTab,
     /// The next tab to the left (Ctrl+Maiusc+Tab).
@@ -724,6 +728,10 @@ impl HostConApp {
             }
             Action::ImportFiles(paths) => self.start_import(move || paths),
             Action::DismissNotice => self.message = None,
+            Action::OpenReleases => self.launcher.open_page(PageJob {
+                name: text::CHECK_UPDATES.to_owned(),
+                url: RELEASES_URL.to_owned(),
+            }),
             // Leaving a profile dialog goes back to the list of profiles.
             Action::CancelDialog => {
                 self.dialog = match self.dialog.take() {
@@ -1712,6 +1720,7 @@ mod tests {
         fn open_rdp(&mut self, _job: RdpJob) {}
         fn open_ssh(&mut self, _job: SshJob) {}
         fn open_web(&mut self, _job: WebJob) {}
+        fn open_page(&mut self, _job: PageJob) {}
         fn open_vnc(&mut self, _job: VncJob) {}
         fn embed_rdp(
             &mut self,
@@ -2539,6 +2548,22 @@ mod tests {
 
         app.apply(Action::OpenExternal(id));
         assert!(recorded_ssh(&recorder).user.is_none());
+    }
+
+    #[test]
+    fn check_updates_only_opens_the_releases_page() {
+        let recorder = Recorder::default();
+        let mut app = app().with_launcher(Box::new(recorder.clone()));
+        app.apply(Action::ShowSettings);
+        app.apply(Action::OpenReleases);
+        let jobs = recorder.jobs.lock().unwrap();
+        let [Job::Page(job)] = jobs.as_slice() else {
+            panic!("not a page: {jobs:?}");
+        };
+        assert_eq!(job.url, RELEASES_URL);
+        assert!(job.url.starts_with("https://"));
+        // The settings stay open, with what was being changed.
+        assert!(matches!(app.dialog, Some(Dialog::Settings(_))));
     }
 
     #[test]

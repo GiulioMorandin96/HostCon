@@ -6,6 +6,7 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 - «Credenziali», «Importa…» e «Impostazioni» sono passati dalla colonna di sinistra alla barra in alto, accanto a «Dashboard»: si raggiungono anche con una sessione in primo piano. A sinistra restano tutti, preferiti e cartelle, con «Nuova cartella» (#41).
 - Anteprima delle sessioni: la scheda di una connessione RDP mostra l'immagine del suo desktop remoto, scattata qualche secondo dopo l'accesso e aggiornata quando si lascia o si chiude la scheda. Le connessioni senza anteprima (SSH, Telnet, web, VNC, o RDP mai aperte nella scheda) mostrano la sigla del protocollo. Le immagini restano solo su questo PC; in «Impostazioni» › «Mostra l'anteprima delle sessioni» si spengono, e spegnendole si cancellano (#43).
+- In fondo alle «Impostazioni» si vede la versione di HostCon installata, con «Cerca aggiornamenti»: apre nel browser la pagina dei rilasci su GitHub, dove si scarica l'installer della versione più nuova, che aggiorna tenendo connessioni e impostazioni. HostCon non controlla da solo e non va in rete (#47).
 
 ## 0.1.0 — 2026-12-07
 
