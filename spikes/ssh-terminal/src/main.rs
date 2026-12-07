@@ -311,7 +311,8 @@ impl App {
         // Selection with the mouse.
         let display_offset = self.term.lock().grid().display_offset();
         if response.drag_started() {
-            if let Some(pos) = response.interact_pointer_pos() {
+            // Where the button went down: the drag is only reported after the mouse moved.
+            if let Some(pos) = ui.input(|i| i.pointer.press_origin()) {
                 let (point, side) = to_point(pos, display_offset);
                 self.term.lock().selection =
                     Some(Selection::new(SelectionType::Simple, point, side));

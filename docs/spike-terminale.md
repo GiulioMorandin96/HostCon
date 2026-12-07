@@ -8,7 +8,7 @@ Si può eseguire `ssh.exe` di Windows in uno pseudo-terminale (ConPTY) e disegna
 
 ## Risposta in breve
 
-**[In corso]** Processo, analisi delle sequenze, colori, ridimensionamento, output lunghi e riposo: verificati senza finestra. Resa a schermo, tastiera (AltGr, Ctrl+C), copia e incolla e scorrimento: da provare a mano.
+**Sì.** `ssh.exe` gira in ConPTY tramite `alacritty_terminal`, e un disegno nostro in egui regge resa, tastiera italiana, programmi a schermo pieno, copia e incolla, scorrimento all'indietro e output lunghi, senza ridisegnare a riposo. Restano difetti noti e piccoli (grassetto, cursore, ultime righe all'uscita), da sistemare nella #10.
 
 ## Come è fatto
 
@@ -52,7 +52,13 @@ Poi con la finestra vera, premendo tasti veri (SendKeys di Windows, tastiera ita
 | Ridimensionamento | ✅ | da 106×32 a 74×21 con `edit` aperto: si ridisegna alla nuova misura |
 | Cursore sopra un carattere | ⚠️ | il blocco copre il carattere: va disegnato in negativo |
 | **Ctrl+Q** | ✅ dopo correzione | chiudeva lo spike: egui ha Ctrl+Q come «esci» (e Ctrl +/− per lo zoom). Tolti nello spike; in HostCon è la Issue #23 |
-| Riposo | ✅ | a terminale fermo il contatore dei fotogrammi non sale; ultimo fotogramma 0,2–0,6 ms |
+| Selezione col mouse | ✅ dopo correzione | partiva due celle più avanti: egui segnala il trascinamento solo dopo che il mouse si è mosso. Corretto partendo dal punto in cui il tasto è stato premuto (`press_origin`) |
+| Copia (Ctrl+C con selezione) | ✅ dopo correzione | il testo restava negli appunti interni di egui: con `default-features = false` la funzione `clipboard` di eframe è spenta. Accesa nello spike (+134 KB all'eseguibile); in HostCon è la Issue #24 |
+| Incolla (Ctrl+V), anche più righe | ✅ | dagli appunti di Windows; le righe arrivano come Invio |
+| Scorrimento all'indietro | ✅ | rotellina e Maiusc+Pag su/giù dopo `dir /s`; scrivere riporta in fondo |
+| Riposo | ✅ | a terminale fermo il contatore dei fotogrammi non sale (74 → 74 in 5 s); ultimo fotogramma 0,1–0,6 ms |
+
+Non provato: un host SSH vero (nessun host di prova disponibile; per regola non si provano host di Giulio senza che lo chieda). Il percorso SSH è verificato fino all'errore di connessione; il resto (`htop`, `vim`, `mc`) va visto nella #10 su un host di prova.
 
 ## Da provare a mano
 
@@ -78,4 +84,15 @@ Avvio: dalla cartella `spikes/ssh-terminal`, `cargo run --release` (apre `cmd.ex
 
 ## Decisione
 
-**[In corso]**: si scrive dopo le prove a mano.
+**Confermata la strada di ADR-0003**: terminale incorporato in Rust, con `alacritty_terminal` per ConPTY, analisi delle sequenze, cronologia e selezione, e un disegno nostro in egui. Niente `egui_term`, niente ConPTY scritto a mano.
+
+Cose da portare nella #10, imparate qui:
+
+1. **AltGr**: chiedere a Windows il carattere del tasto fisico (`ToUnicodeEx`), perché egui scarta il testo quando è premuto Ctrl.
+2. **Scorciatoie di egui**: togliere Ctrl+Q («esci») e Ctrl +/− (zoom) mentre il terminale ha il fuoco (Issue #23 per tutta l'app).
+3. **Appunti di Windows**: accendere la funzione `clipboard` di eframe o usare le API di Windows (Issue #24).
+4. **Selezione**: partire da `press_origin`.
+5. **Cursore**: disegnarlo in negativo, così il carattere sotto resta leggibile.
+6. **Grassetto**: font grassetto incluso oppure colore più chiaro.
+7. **Uscita del processo**: leggere l'uscita fino in fondo prima di chiudere, e tenere la scheda aperta con il codice di uscita.
+8. **Caratteri larghi**: solo se servono.
