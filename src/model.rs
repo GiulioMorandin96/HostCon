@@ -19,6 +19,8 @@ pub enum Protocol {
     Ssh,
     /// An administration page, opened in the system browser.
     Web,
+    /// A Telnet session in a terminal, through the Windows Telnet client.
+    Telnet,
 }
 
 impl Protocol {
@@ -28,7 +30,19 @@ impl Protocol {
             Protocol::Rdp => 3389,
             Protocol::Ssh => 22,
             Protocol::Web => 443,
+            Protocol::Telnet => 23,
         }
+    }
+
+    /// Whether a credential profile means anything for the protocol. A web page signs in
+    /// through the browser, and the Telnet client cannot be handed a password.
+    pub fn uses_profile(self) -> bool {
+        matches!(self, Protocol::Rdp | Protocol::Ssh)
+    }
+
+    /// Whether the session runs in a terminal (a tab, or Windows Terminal outside).
+    pub fn is_terminal(self) -> bool {
+        matches!(self, Protocol::Ssh | Protocol::Telnet)
     }
 }
 
@@ -362,8 +376,9 @@ impl Catalog {
     }
 
     /// The credential profile a host uses: its own, or the nearest one set on a folder above.
+    /// None for a protocol that takes no profile (web, Telnet).
     pub fn effective_credential(&self, host: Id) -> Option<&str> {
-        let host = self.host(host)?;
+        let host = self.host(host).filter(|h| h.protocol.uses_profile())?;
         if let Some(own) = host.credential.as_deref() {
             return Some(own);
         }
@@ -534,7 +549,10 @@ impl Catalog {
         if host.address.is_empty() {
             return Err(ModelError::EmptyAddress);
         }
-        host.credential = host.credential.take().filter(|c| !c.trim().is_empty());
+        host.credential = host
+            .credential
+            .take()
+            .filter(|c| !c.trim().is_empty() && host.protocol.uses_profile());
         host.rdp.gateway = host
             .rdp
             .gateway
@@ -730,6 +748,27 @@ mod tests {
         assert_eq!(add("ftp://x", None), Err(ModelError::BadWebAddress));
         assert_eq!(add("x:99999", None), Err(ModelError::BadWebAddress));
         assert_eq!(add("https:///admin", None), Err(ModelError::EmptyAddress));
+    }
+
+    #[test]
+    fn telnet_has_port_23_and_no_profile() {
+        let mut catalog = Catalog::default();
+        let mut host = Host::new("switch", "sw.lab.test", Protocol::Telnet);
+        host.credential = Some("Admin".into());
+        let id = catalog.add_host(host).unwrap();
+        let host = catalog.host(id).unwrap();
+        assert_eq!(
+            (host.effective_port(), host.credential.as_deref()),
+            (23, None)
+        );
+        assert!(Protocol::Telnet.is_terminal() && Protocol::Ssh.is_terminal());
+        assert!(!Protocol::Web.uses_profile() && Protocol::Rdp.uses_profile());
+        let folder = catalog.add_folder("Rete", None).unwrap();
+        catalog
+            .set_folder_credential(folder, Some("Admin".into()))
+            .unwrap();
+        catalog.move_host(id, Some(folder)).unwrap();
+        assert_eq!(catalog.effective_credential(id), None);
     }
 
     #[test]

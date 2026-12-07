@@ -462,6 +462,7 @@ fn protocol_color(protocol: Protocol) -> Color32 {
         Protocol::Rdp => Color32::from_rgb(0x3b, 0x82, 0xc4),
         Protocol::Ssh => Color32::from_rgb(0x3a, 0x9a, 0x5c),
         Protocol::Web => Color32::from_rgb(0xc2, 0x7c, 0x2a),
+        Protocol::Telnet => Color32::from_rgb(0x7a, 0x6a, 0xa8),
     }
 }
 
@@ -715,7 +716,12 @@ fn host_form(ui: &mut egui::Ui, catalog: &Catalog, profiles: &[Profile], form: &
 
             ui.label(text::FIELD_PROTOCOL);
             ui.horizontal(|ui| {
-                for protocol in [Protocol::Rdp, Protocol::Ssh, Protocol::Web] {
+                for protocol in [
+                    Protocol::Rdp,
+                    Protocol::Ssh,
+                    Protocol::Telnet,
+                    Protocol::Web,
+                ] {
                     ui.selectable_value(&mut form.protocol, protocol, text::protocol(protocol));
                 }
             });
@@ -757,8 +763,8 @@ fn host_form(ui: &mut egui::Ui, catalog: &Catalog, profiles: &[Profile], form: &
                 .labelled_by(label.id);
                 ui.end_row();
 
-                // A web page signs in through the browser.
-                if form.protocol != Protocol::Web {
+                // A web page signs in through the browser, Telnet on the remote side.
+                if form.protocol.uses_profile() {
                     let label = ui.label(text::FIELD_CREDENTIAL);
                     credential_choice(
                         ui,

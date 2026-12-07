@@ -166,9 +166,8 @@ impl HostForm {
         host.id = self.id.unwrap_or(0);
         host.port = port;
         host.folder = self.folder;
-        // A web page signs in through the browser: no profile.
-        host.credential = Some(self.credential.trim().to_owned())
-            .filter(|c| !c.is_empty() && self.protocol != Protocol::Web);
+        // Dropped by the catalog when the protocol takes no profile (web, Telnet).
+        host.credential = Some(self.credential.trim().to_owned()).filter(|c| !c.is_empty());
         host.notes = self.notes.trim().to_owned();
         host.favorite = self.favorite;
         if self.protocol == Protocol::Rdp {
@@ -628,16 +627,16 @@ impl HostConApp {
         };
         match host.protocol {
             Protocol::Rdp => self.open_rdp_tab(host),
-            Protocol::Ssh => self.open_ssh_tab(host),
+            Protocol::Ssh | Protocol::Telnet => self.open_ssh_tab(host),
             Protocol::Web => self.open_web(host),
         }
     }
 
-    /// RDP in `mstsc`, SSH in Windows Terminal, web pages in the browser as always.
+    /// RDP in `mstsc`, SSH and Telnet in Windows Terminal, web pages in the browser as always.
     fn open_external(&mut self, host: Host) {
         match host.protocol {
             Protocol::Rdp => self.open_rdp_external(host),
-            Protocol::Ssh => self.open_ssh_external(host),
+            Protocol::Ssh | Protocol::Telnet => self.open_ssh_external(host),
             Protocol::Web => self.open_web(host),
         }
     }
@@ -678,8 +677,8 @@ impl HostConApp {
         }
     }
 
-    /// Shows the host's tab, or opens a new one with `ssh` in a terminal. When the terminal
-    /// cannot start, `ssh` opens in Windows Terminal and the notice says why.
+    /// Shows the host's tab, or opens a new one with `ssh` (or `telnet`) in a terminal. When
+    /// the terminal cannot start, the session opens in Windows Terminal and the notice says why.
     fn open_ssh_tab(&mut self, host: Host) {
         if let Some(index) = self.tabs.iter().position(|t| t.host == host.id) {
             self.active = Some(index);
@@ -907,7 +906,8 @@ impl HostConApp {
             .ssh
             .user
             .clone()
-            .or_else(|| profile.as_ref().map(|p| p.user.clone()));
+            .or_else(|| profile.as_ref().map(|p| p.user.clone()))
+            .filter(|_| host.protocol == Protocol::Ssh);
         SshJob {
             host,
             user,
@@ -1005,10 +1005,10 @@ impl HostConApp {
                         }
                         self.persist();
                         // A new connection with no profile, not even from its folder: offer
-                        // to save user and password for it right away. Not for a web page:
-                        // the browser keeps its own.
+                        // to save user and password for it right away. Not for a protocol
+                        // that takes no profile (web, Telnet).
                         if form.id.is_none()
-                            && form.protocol != Protocol::Web
+                            && form.protocol.uses_profile()
                             && self.catalog.effective_credential(id).is_none()
                         {
                             self.dialog = Some(Dialog::QuickProfile(QuickProfileForm {
@@ -2056,6 +2056,49 @@ mod tests {
                 .unwrap()
                 .starts_with("Importazione non riuscita")
         );
+    }
+
+    #[test]
+    fn a_telnet_host_opens_a_terminal_tab_without_user_or_profile() {
+        let recorder = Recorder::default();
+        let mut app = app().with_launcher(Box::new(recorder.clone()));
+        app.apply(Action::NewProfile);
+        save_profile(&mut app, "Rete", "admin", "pw");
+        app.apply(Action::CancelDialog);
+        let folder = app.catalog.add_folder("Switch", None).unwrap();
+        app.catalog
+            .set_folder_credential(folder, Some("Rete".into()))
+            .unwrap();
+        let mut host = Host::new("sw", "sw.lab.test", Protocol::Telnet);
+        host.folder = Some(folder);
+        host.ssh.user = Some("root".into());
+        let id = app.catalog.add_host(host).unwrap();
+
+        app.apply(Action::OpenHost(id));
+        let job = recorded_ssh(&recorder);
+        assert_eq!(job.host.protocol, Protocol::Telnet);
+        assert_eq!((job.user, job.password_profile), (None, None));
+        assert_eq!((app.tabs.len(), app.active), (1, Some(0)));
+        assert!(app.tabs[0].is_terminal() && app.error.is_none());
+
+        app.apply(Action::OpenExternal(id));
+        assert!(recorded_ssh(&recorder).user.is_none());
+    }
+
+    #[test]
+    fn a_new_telnet_host_gets_no_credentials_window() {
+        let mut app = app();
+        app.apply(Action::NewHost);
+        let Some(Dialog::Host(form)) = &mut app.dialog else {
+            panic!("no dialog");
+        };
+        form.name = "sw".into();
+        form.address = "sw.lab.test".into();
+        form.protocol = Protocol::Telnet;
+        form.credential = "Rete".into();
+        app.apply(Action::ConfirmDialog);
+        assert!(app.dialog.is_none());
+        assert_eq!(app.catalog.hosts()[0].credential, None);
     }
 
     #[test]

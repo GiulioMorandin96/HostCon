@@ -1,6 +1,7 @@
-//! Builds the arguments that open an SSH host in a terminal: those of `ssh.exe`, and those of
-//! Windows Terminal around them. Pure: nothing is started here, and no password is involved
-//! (OpenSSH asks for it in the terminal, or uses keys and the agent).
+//! Builds the arguments that open an SSH or Telnet host in a terminal: those of `ssh.exe` or
+//! `telnet.exe`, and those of Windows Terminal around them. Pure: nothing is started here,
+//! and no password is involved (OpenSSH asks for it in the terminal, or uses keys and the
+//! agent; Telnet asks on the remote side).
 
 use crate::model::Host;
 
@@ -18,11 +19,8 @@ pub enum BadValue {
 /// Arguments for `ssh.exe`: port, key and user when set, then the address after `--`, so
 /// that nothing in it can be read as an option. With `saved_password` the password comes from
 /// a profile: one try only, so a wrong saved password is not repeated against the account.
-pub fn ssh_args(
-    host: &Host,
-    user: Option<&str>,
-    saved_password: bool,
-) -> Result<Vec<String>, BadValue> {
+/// An address that cannot be taken for an option or split into two arguments.
+fn checked_address(host: &Host) -> Result<&str, BadValue> {
     let address = host.address.trim();
     if address.is_empty()
         || address.starts_with('-')
@@ -30,6 +28,25 @@ pub fn ssh_args(
     {
         return Err(BadValue::Address);
     }
+    Ok(address)
+}
+
+/// Arguments for `telnet.exe`: the address, then the port when it is not 23. The Windows
+/// client has no `--`, so the address check is what keeps it from being read as an option.
+pub fn telnet_args(host: &Host) -> Result<Vec<String>, BadValue> {
+    let mut args = vec![checked_address(host)?.to_owned()];
+    if let Some(port) = host.port.filter(|p| *p != host.protocol.default_port()) {
+        args.push(port.to_string());
+    }
+    Ok(args)
+}
+
+pub fn ssh_args(
+    host: &Host,
+    user: Option<&str>,
+    saved_password: bool,
+) -> Result<Vec<String>, BadValue> {
+    let address = checked_address(host)?;
     let mut args = Vec::new();
     if let Some(port) = host.port.filter(|p| *p != host.protocol.default_port()) {
         args.extend(["-p".to_owned(), port.to_string()]);
@@ -142,6 +159,18 @@ mod tests {
         let mut host = host();
         host.ssh.key = Some("k\0".into());
         assert_eq!(ssh_args(&host, None, false), Err(BadValue::Key));
+    }
+
+    #[test]
+    fn telnet_gets_the_address_and_a_port_other_than_23() {
+        let mut host = Host::new("sw", " sw.lab.test ", Protocol::Telnet);
+        assert_eq!(telnet_args(&host).unwrap(), ["sw.lab.test"]);
+        host.port = Some(23);
+        assert_eq!(telnet_args(&host).unwrap(), ["sw.lab.test"]);
+        host.port = Some(2323);
+        assert_eq!(telnet_args(&host).unwrap(), ["sw.lab.test", "2323"]);
+        host.address = "-f log.txt".into();
+        assert_eq!(telnet_args(&host), Err(BadValue::Address));
     }
 
     #[test]

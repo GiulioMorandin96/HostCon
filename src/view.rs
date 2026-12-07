@@ -47,8 +47,8 @@ pub fn visible_hosts<'a>(catalog: &'a Catalog, filter: Filter, query: &str) -> V
 }
 
 /// A connection typed in the search box, to open without saving it: `rdp 10.0.0.5`,
-/// `rdp srv:3390`, `ssh root@host`, `ssh host:2222`, `ssh [fe80::1]:22`. `None` when the text
-/// is an ordinary search. The host has no id yet and no profile.
+/// `rdp srv:3390`, `ssh root@host`, `ssh host:2222`, `ssh [fe80::1]:22`, `telnet sw:2323`. `None`
+/// when the text is an ordinary search. The host has no id yet and no profile.
 pub fn quick_connect(query: &str) -> Option<Host> {
     let mut words = query.split_whitespace();
     let (Some(kind), Some(target), None) = (words.next(), words.next(), words.next()) else {
@@ -57,6 +57,7 @@ pub fn quick_connect(query: &str) -> Option<Host> {
     let protocol = match kind.to_lowercase().as_str() {
         "rdp" => Protocol::Rdp,
         "ssh" => Protocol::Ssh,
+        "telnet" => Protocol::Telnet,
         _ => return None,
     };
     let (user, rest) = match target.rsplit_once('@') {
@@ -193,6 +194,13 @@ mod tests {
         );
         assert_eq!(host.ssh.user.as_deref(), Some("root"));
         assert_eq!(host.name, "ssh root@web.lab.test:2222");
+
+        let host = quick_connect("telnet sw.lab.test:2323").unwrap();
+        assert_eq!(
+            (host.protocol, host.address.as_str(), host.port),
+            (Protocol::Telnet, "sw.lab.test", Some(2323))
+        );
+        assert!(quick_connect("telnet admin@sw.lab.test").is_none());
 
         let host = quick_connect("  RDP   10.0.0.5:3389 ").unwrap();
         assert_eq!(
