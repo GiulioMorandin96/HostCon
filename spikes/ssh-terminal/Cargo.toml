@@ -1,0 +1,15 @@
+# Throw-away spike for issue #9: ssh.exe in ConPTY, drawn in egui with alacritty_terminal.
+# Not part of the HostCon crate; not built by CI.
+[package]
+name = "spike-ssh-terminal"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
+alacritty_terminal = "0.26"
+# Characters typed with AltGr, which egui drops (it sees Ctrl+Alt).
+windows = { version = "0.101", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_TextServices"] }

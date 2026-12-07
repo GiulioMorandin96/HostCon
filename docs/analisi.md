@@ -72,7 +72,7 @@ Versioni viste oggi su crates.io: `eframe 0.38`, `windows 0.101`, `alacritty_ter
 ## 6. SSH: il terminale dentro la scheda
 
 1. **`ssh.exe` di Windows dentro uno pseudo-terminale (ConPTY), disegnato da noi** con `alacritty_terminal` — chiavi, agente, `~/.ssh/config`, salti (`ProxyJump`) funzionano già perché è l'OpenSSH di sistema. Lo stesso meccanismo apre anche Telnet, PowerShell remoto, WSL, seriale e qualsiasi programma a riga di comando: **un solo componente «terminale» per molti protocolli**. È la scelta.
-   - Il disegno del terminale in egui è da costruire o da adattare (`egui_term` esiste ma è alla 0.1 e potrebbe non seguire la versione corrente di egui) **[DA VERIFICARE]**.
+   - Il disegno del terminale in egui lo scriviamo noi: `egui_term` è ferma a egui 0.31. Verificato con lo spike della issue #9 (`docs/spike-terminale.md`).
    - La password SSH non si può passare a `ssh.exe` in modo pulito: si spinge sulle chiavi; per le password, si digita nel terminale oppure si passa al punto 2.
 2. **`russh`** (SSH in Rust puro) — pieno controllo (password dall'archivio, SFTP, inoltri di porta), ma tutto da gestire noi. Seconda fase, solo se le password salvate per SSH diventano un'esigenza vera.
 3. **Aprire Windows Terminal / PuTTY esterno** — via di riserva, costo quasi nullo, come `mstsc` per RDP.

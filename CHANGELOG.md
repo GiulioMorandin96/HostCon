@@ -4,6 +4,7 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+- Prova tecnica del terminale dentro una scheda (SSH e riga di comando): funziona, si costruisce nella prossima versione. Nessun cambiamento nell'app (#9).
 - Connessione RDP nella scheda: doppio clic (o «Connetti») su un host RDP apre la sessione dentro HostCon, in una scheda; più sessioni in più schede. La sessione segue la dimensione della finestra, «Schermo intero» la stacca su tutto lo schermo, e se cade la scheda dice perché e offre «Riconnetti». «Apri in finestra esterna» (menu della connessione o barra della scheda) usa ancora Desktop remoto di Windows (#8).
 
 - Nuova connessione senza profilo di credenziali: subito dopo «Salva» una piccola finestra chiede utente e password, li salva come profilo della connessione nell'archivio di Windows; «Non ora» la salta (#6).
