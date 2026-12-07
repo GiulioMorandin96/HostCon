@@ -68,6 +68,14 @@ pub const OPEN_EXTERNAL: &str = "Apri in finestra esterna";
 pub const FULL_SCREEN: &str = "Schermo intero";
 pub const RECONNECT: &str = "Riconnetti";
 
+/// How the program of a terminal tab ended; its own messages stay on the screen above.
+pub fn terminal_ended(host: &str, code: Option<i32>) -> String {
+    match code {
+        Some(code) => format!("{host}: la sessione si è chiusa (codice {code})."),
+        None => format!("{host}: la sessione si è chiusa."),
+    }
+}
+
 /// Why a session in a tab ended, under its name.
 pub fn session_ended(host: &str, reason: &str) -> String {
     format!("{host}: la sessione si è chiusa.\n{reason}")

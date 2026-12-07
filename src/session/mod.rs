@@ -1,12 +1,16 @@
-//! Opening sessions: RDP inside the main window (`rdp_embedded`) or in `mstsc`, SSH in Windows
-//! Terminal (or a console when it is missing). The external windows stay as the fallback.
-//! The work runs on a thread: the interface never waits for disk, the credential store or
-//! the programs started. What the user must know comes back as `Notice`s.
+//! Opening sessions: RDP inside the main window (`rdp_embedded`) or in `mstsc`, SSH in a
+//! terminal in a tab (`terminal`) or in Windows Terminal (or a console when it is missing).
+//! The external windows stay as the fallback. The work runs on a thread: the interface never
+//! waits for disk, the credential store or the programs started. What the user must know
+//! comes back as `Notice`s.
 
 pub mod embedded;
+pub mod palette;
 pub mod rdp_embedded;
 pub mod rdp_file;
 pub mod ssh_command;
+pub mod terminal;
+pub mod terminal_keys;
 
 use std::fmt;
 use std::os::windows::process::CommandExt;
@@ -20,6 +24,7 @@ use crate::model::Host;
 use crate::secrets::{self, RdpLogin, SecretsError};
 use embedded::{EmbeddedSession, Idle, PixelRect};
 use ssh_command::BadValue;
+use terminal::{GridSize, Terminal, TerminalJob};
 
 /// User and password for one connection. The password is never printed.
 pub struct Login {
@@ -61,6 +66,8 @@ pub enum Job {
     /// RDP inside the main window.
     EmbeddedRdp(RdpJob),
     Ssh(SshJob),
+    /// SSH in a terminal in a tab.
+    EmbeddedSsh(SshJob),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -115,6 +122,8 @@ pub trait Launcher {
         job: RdpJob,
         placement: Placement,
     ) -> Result<Box<dyn EmbeddedSession>, SessionError>;
+    /// Starts `ssh` in a terminal of `size`, drawn in a tab.
+    fn open_terminal(&mut self, job: SshJob, size: GridSize) -> Result<Terminal, SessionError>;
     /// Notices collected since the last call.
     fn notices(&mut self) -> Vec<Notice>;
     /// Called by the launcher's threads when a notice arrives, to wake the interface.
@@ -151,6 +160,11 @@ impl Launcher for Recorder {
     ) -> Result<Box<dyn EmbeddedSession>, SessionError> {
         self.record(Job::EmbeddedRdp(job));
         Ok(Box::new(Idle))
+    }
+
+    fn open_terminal(&mut self, job: SshJob, size: GridSize) -> Result<Terminal, SessionError> {
+        self.record(Job::EmbeddedSsh(job));
+        Ok(Terminal::detached(size))
     }
 
     fn notices(&mut self) -> Vec<Notice> {
@@ -240,6 +254,18 @@ impl Launcher for ExternalLauncher {
         .map_err(|error| SessionError::Embed(error.message()))
     }
 
+    fn open_terminal(&mut self, job: SshJob, size: GridSize) -> Result<Terminal, SessionError> {
+        let ssh = ssh_program()?;
+        let saved_password = job.password_profile.is_some();
+        let args = ssh_command::ssh_args(&job.host, job.user.as_deref(), saved_password)?;
+        let job = TerminalJob {
+            program: ssh,
+            args,
+            env: askpass_env(job.password_profile.as_deref()),
+        };
+        Terminal::start(&job, size, self.waker.clone()).map_err(SessionError::StartTerminal)
+    }
+
     fn notices(&mut self) -> Vec<Notice> {
         self.receiver.try_iter().collect()
     }
@@ -307,10 +333,7 @@ fn run_mstsc(job: RdpJob, file: &Path) -> Vec<Notice> {
 /// Starts `ssh.exe` in a new Windows Terminal tab, or in a console of its own. It does not
 /// wait: the terminal lives on its own.
 fn run_ssh(job: SshJob) -> Result<(), SessionError> {
-    let ssh = system32().join("OpenSSH").join("ssh.exe");
-    if !ssh.exists() {
-        return Err(SessionError::SshMissing);
-    }
+    let ssh = ssh_program()?;
     let saved_password = job.password_profile.is_some();
     let args = ssh_command::ssh_args(&job.host, job.user.as_deref(), saved_password)?;
     let mut command = match windows_terminal() {
@@ -330,19 +353,37 @@ fn run_ssh(job: SshJob) -> Result<(), SessionError> {
             command
         }
     };
-    if let Some(profile) = &job.password_profile
-        && let Ok(hostcon) = std::env::current_exe()
-    {
-        // ssh asks HostCon itself (see `askpass`), even with a terminal at hand.
-        command
-            .env("SSH_ASKPASS", hostcon)
-            .env("SSH_ASKPASS_REQUIRE", "force")
-            .env(askpass::PROFILE_VARIABLE, profile);
-    }
+    command.envs(askpass_env(job.password_profile.as_deref()));
     command
         .spawn()
         .map(drop)
         .map_err(SessionError::StartTerminal)
+}
+
+/// The system's OpenSSH client.
+fn ssh_program() -> Result<PathBuf, SessionError> {
+    let ssh = system32().join("OpenSSH").join("ssh.exe");
+    if ssh.exists() {
+        Ok(ssh)
+    } else {
+        Err(SessionError::SshMissing)
+    }
+}
+
+/// With a profile, `ssh` asks HostCon itself for the password (see `askpass`), even with a
+/// terminal at hand. Only the profile's name travels; nothing without a profile.
+fn askpass_env(profile: Option<&str>) -> Vec<(String, String)> {
+    let (Some(profile), Ok(hostcon)) = (profile, std::env::current_exe()) else {
+        return Vec::new();
+    };
+    vec![
+        (
+            "SSH_ASKPASS".to_owned(),
+            hostcon.to_string_lossy().into_owned(),
+        ),
+        ("SSH_ASKPASS_REQUIRE".to_owned(), "force".to_owned()),
+        (askpass::PROFILE_VARIABLE.to_owned(), profile.to_owned()),
+    ]
 }
 
 /// Win32 `CREATE_NEW_CONSOLE`: the console program gets a window of its own.

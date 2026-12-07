@@ -4,6 +4,8 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+- Connessione SSH nella scheda: doppio clic (o «Connetti») su un host SSH apre un terminale dentro HostCon, in una scheda; più terminali insieme. Il terminale segue la dimensione della finestra, la rotellina scorre all'indietro, si seleziona col mouse e si copia con Ctrl+C (senza selezione Ctrl+C interrompe), Ctrl+V incolla. Tastiera italiana completa, AltGr compreso; con il terminale davanti Ctrl+Q e Ctrl+K vanno al programma. Se la connessione cade, la scheda mostra il messaggio di SSH e offre «Riconnetti»; con `exit` la scheda si chiude. «Apri in finestra esterna» (menu della connessione o barra della scheda) usa ancora Windows Terminal (#10).
+- Copia e incolla usano gli appunti di Windows anche nei campi di testo (#24).
 - Prova tecnica del terminale dentro una scheda (SSH e riga di comando): funziona, si costruisce nella prossima versione. Nessun cambiamento nell'app (#9).
 - Connessione RDP nella scheda: doppio clic (o «Connetti») su un host RDP apre la sessione dentro HostCon, in una scheda; più sessioni in più schede. La sessione segue la dimensione della finestra, «Schermo intero» la stacca su tutto lo schermo, e se cade la scheda dice perché e offre «Riconnetti». «Apri in finestra esterna» (menu della connessione o barra della scheda) usa ancora Desktop remoto di Windows (#8).
 
