@@ -12,9 +12,12 @@ eframe = { version = "0.38", default-features = false, features = ["glow", "defa
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 toml = "1.2.3"
+# Windows credential store (CredRead/CredWrite): bindings only, no runtime weight.
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
 
 [lints.rust]
-unsafe_code = "forbid"
+# Denied everywhere except the modules that declare it (`secrets`, later `session::rdp_embedded`).
+unsafe_code = "deny"
 
 [profile.release]
 opt-level = 3

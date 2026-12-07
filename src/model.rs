@@ -245,6 +245,33 @@ impl Catalog {
         Ok(())
     }
 
+    /// How many folders and hosts name this credential profile themselves (not by inheritance).
+    pub fn credential_users(&self, profile: &str) -> (usize, usize) {
+        let names = |c: &Option<String>| c.as_deref().is_some_and(|c| same_profile(c, profile));
+        (
+            self.folders.iter().filter(|f| names(&f.credential)).count(),
+            self.hosts.iter().filter(|h| names(&h.credential)).count(),
+        )
+    }
+
+    /// Points every folder and host that names `old` to `new` (`None` clears it).
+    /// Returns whether anything changed.
+    pub fn replace_credential(&mut self, old: &str, new: Option<&str>) -> bool {
+        let slots = self
+            .folders
+            .iter_mut()
+            .map(|f| &mut f.credential)
+            .chain(self.hosts.iter_mut().map(|h| &mut h.credential));
+        let mut changed = false;
+        for slot in slots {
+            if slot.as_deref().is_some_and(|c| same_profile(c, old)) && slot.as_deref() != new {
+                *slot = new.map(str::to_owned);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn move_folder(&mut self, id: Id, parent: Option<Id>) -> Result<(), ModelError> {
         self.require_folder(Some(id))?;
         self.require_folder(parent)?;
@@ -353,6 +380,11 @@ impl Catalog {
     }
 }
 
+/// Profile names compare without case, like targets in the Windows credential store.
+fn same_profile(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
 fn clean_name(name: String) -> Result<String, ModelError> {
     let name = name.trim();
     if name.is_empty() {
@@ -390,6 +422,34 @@ mod tests {
         host.port = Some(2222);
         assert_eq!(host.effective_port(), 2222);
         assert_eq!(Host::new("a", "b", Protocol::Rdp).effective_port(), 3389);
+    }
+
+    #[test]
+    fn credential_references_are_counted_renamed_and_cleared() {
+        let mut catalog = Catalog::default();
+        let folder = catalog.add_folder("Clienti", None).unwrap();
+        catalog
+            .set_folder_credential(folder, Some("Admin".into()))
+            .unwrap();
+        let mut host = Host::new("a", "h", Protocol::Rdp);
+        host.credential = Some("admin".into());
+        let a = catalog.add_host(host).unwrap();
+        let b = catalog
+            .add_host(Host::new("b", "h", Protocol::Rdp))
+            .unwrap();
+
+        assert_eq!(catalog.credential_users("ADMIN"), (1, 1));
+        assert!(catalog.replace_credential("Admin", Some("Dominio")));
+        assert_eq!(catalog.credential_users("Admin"), (0, 0));
+        assert_eq!(
+            catalog.host(a).unwrap().credential.as_deref(),
+            Some("Dominio")
+        );
+
+        assert!(catalog.replace_credential("Dominio", None));
+        assert!(!catalog.replace_credential("Dominio", None));
+        assert_eq!(catalog.folder(folder).unwrap().credential, None);
+        assert_eq!(catalog.host(b).unwrap().credential, None);
     }
 
     #[test]

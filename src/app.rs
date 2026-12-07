@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use crate::model::{Catalog, Host, Id, Protocol};
+use crate::secrets::{self, MemoryVault, Profile, Vault, WindowsVault};
 use crate::view::Filter;
 use crate::{store, text, ui};
 
@@ -84,6 +85,19 @@ pub struct FolderForm {
     pub id: Option<Id>,
     pub parent: Option<Id>,
     pub name: String,
+    /// Profile inherited by the hosts below; empty for none.
+    pub credential: String,
+    pub error: Option<String>,
+}
+
+/// The fields of the "new / edit credential profile" dialog. The password stays here only
+/// while the dialog is open.
+pub struct ProfileForm {
+    /// Name of the profile being edited; `None` while creating one.
+    pub original: Option<String>,
+    pub name: String,
+    pub user: String,
+    pub password: String,
     pub error: Option<String>,
 }
 
@@ -92,6 +106,10 @@ pub enum Dialog {
     Folder(FolderForm),
     DeleteHost(Id),
     DeleteFolder(Id),
+    /// The list of credential profiles.
+    Profiles,
+    Profile(ProfileForm),
+    DeleteProfile(String),
 }
 
 /// Something the user asked for while a frame was drawn.
@@ -109,8 +127,12 @@ pub enum Action {
     MoveHost(Id, Option<Id>),
     AskDeleteHost(Id),
     NewFolder(Option<Id>),
-    RenameFolder(Id),
+    EditFolder(Id),
     AskDeleteFolder(Id),
+    ShowProfiles,
+    NewProfile,
+    EditProfile(String),
+    AskDeleteProfile(String),
     ConfirmDialog,
     CancelDialog,
 }
@@ -129,6 +151,9 @@ pub struct HostConApp {
     /// The session tab in front; `None` shows the Dashboard.
     pub active: Option<usize>,
     pub dialog: Option<Dialog>,
+    vault: Box<dyn Vault>,
+    /// Credential profiles as last read from the vault (never the passwords).
+    pub profiles: Vec<Profile>,
 }
 
 impl HostConApp {
@@ -136,15 +161,35 @@ impl HostConApp {
     /// the file on disk is left untouched.
     pub fn load() -> Self {
         match store::default_path().and_then(|path| store::load(&path).map(|c| (c, path))) {
-            Ok((catalog, path)) => Self::with_catalog(catalog, Some(path)),
+            Ok((catalog, path)) => {
+                Self::with_catalog(catalog, Some(path)).with_vault(Box::new(WindowsVault))
+            }
             Err(error) => {
-                let mut app = Self::with_catalog(Catalog::default(), None);
+                let mut app =
+                    Self::with_catalog(Catalog::default(), None).with_vault(Box::new(WindowsVault));
                 app.error = Some(text::load_failed(&error.to_string()));
                 app
             }
         }
     }
 
+    /// Uses the given credential store instead of the in-memory one.
+    pub fn with_vault(mut self, vault: Box<dyn Vault>) -> Self {
+        self.vault = vault;
+        self.refresh_profiles();
+        self
+    }
+
+    fn refresh_profiles(&mut self) {
+        match self.vault.list() {
+            Ok(profiles) => self.profiles = profiles,
+            Err(error) => {
+                self.error = Some(text::profiles_failed(&text::secrets_error(&error)));
+            }
+        }
+    }
+
+    /// Starts with credential profiles kept in memory only; see `with_vault`.
     pub fn with_catalog(catalog: Catalog, path: Option<PathBuf>) -> Self {
         Self {
             catalog,
@@ -156,6 +201,8 @@ impl HostConApp {
             tabs: Vec::new(),
             active: None,
             dialog: None,
+            vault: Box::new(MemoryVault::default()),
+            profiles: Vec::new(),
         }
     }
 
@@ -213,22 +260,52 @@ impl HostConApp {
                     id: None,
                     parent,
                     name: String::new(),
+                    credential: String::new(),
                     error: None,
                 }));
             }
-            Action::RenameFolder(id) => {
+            Action::EditFolder(id) => {
                 if let Some(folder) = self.catalog.folder(id) {
                     self.dialog = Some(Dialog::Folder(FolderForm {
                         id: Some(id),
                         parent: folder.parent,
                         name: folder.name.clone(),
+                        credential: folder.credential.clone().unwrap_or_default(),
                         error: None,
                     }));
                 }
             }
             Action::AskDeleteFolder(id) => self.dialog = Some(Dialog::DeleteFolder(id)),
             Action::ConfirmDialog => self.confirm_dialog(),
-            Action::CancelDialog => self.dialog = None,
+            Action::ShowProfiles => self.dialog = Some(Dialog::Profiles),
+            Action::NewProfile => {
+                self.dialog = Some(Dialog::Profile(ProfileForm {
+                    original: None,
+                    name: String::new(),
+                    user: String::new(),
+                    password: String::new(),
+                    error: None,
+                }));
+            }
+            Action::EditProfile(name) => {
+                if let Some(profile) = self.profiles.iter().find(|p| p.name == name) {
+                    self.dialog = Some(Dialog::Profile(ProfileForm {
+                        original: Some(profile.name.clone()),
+                        name: profile.name.clone(),
+                        user: profile.user.clone(),
+                        password: String::new(),
+                        error: None,
+                    }));
+                }
+            }
+            Action::AskDeleteProfile(name) => self.dialog = Some(Dialog::DeleteProfile(name)),
+            // Leaving a profile dialog goes back to the list of profiles.
+            Action::CancelDialog => {
+                self.dialog = match self.dialog.take() {
+                    Some(Dialog::Profile(_) | Dialog::DeleteProfile(_)) => Some(Dialog::Profiles),
+                    _ => None,
+                };
+            }
         }
     }
 
@@ -295,13 +372,17 @@ impl HostConApp {
                 }
             }
             Dialog::Folder(mut form) => {
-                let result = match form.id {
-                    Some(id) => self.catalog.rename_folder(id, form.name.clone()),
-                    None => self
+                let saved = match form.id {
+                    Some(id) => self
                         .catalog
-                        .add_folder(form.name.clone(), form.parent)
-                        .map(|_| ()),
+                        .rename_folder(id, form.name.clone())
+                        .map(|()| id),
+                    None => self.catalog.add_folder(form.name.clone(), form.parent),
                 };
+                let result = saved.and_then(|id| {
+                    self.catalog
+                        .set_folder_credential(id, Some(form.credential.clone()))
+                });
                 match result {
                     Ok(()) => self.persist(),
                     Err(error) => {
@@ -326,6 +407,47 @@ impl HostConApp {
                     self.close_tabs_of_missing_hosts();
                     self.persist();
                 }
+            }
+            Dialog::Profiles => {}
+            Dialog::Profile(mut form) => {
+                let profile = Profile {
+                    name: form.name.trim().to_owned(),
+                    user: form.user.clone(),
+                };
+                let result = match &form.original {
+                    Some(old) => {
+                        secrets::update(self.vault.as_mut(), old, &profile, Some(&form.password))
+                    }
+                    None => secrets::create(self.vault.as_mut(), &profile, &form.password),
+                };
+                match result {
+                    Ok(()) => {
+                        // Hosts and folders follow a renamed profile.
+                        if let Some(old) = &form.original
+                            && self.catalog.replace_credential(old, Some(&profile.name))
+                        {
+                            self.persist();
+                        }
+                        self.refresh_profiles();
+                        self.dialog = Some(Dialog::Profiles);
+                    }
+                    Err(error) => {
+                        form.error = Some(text::secrets_error(&error));
+                        self.dialog = Some(Dialog::Profile(form));
+                    }
+                }
+            }
+            Dialog::DeleteProfile(name) => {
+                match self.vault.delete(&name) {
+                    Ok(()) => {
+                        if self.catalog.replace_credential(&name, None) {
+                            self.persist();
+                        }
+                    }
+                    Err(error) => self.error = Some(text::secrets_error(&error)),
+                }
+                self.refresh_profiles();
+                self.dialog = Some(Dialog::Profiles);
             }
         }
     }
@@ -458,6 +580,92 @@ mod tests {
         app.apply(Action::ConfirmDialog);
         assert!(app.catalog.host(id).is_none());
         assert!(app.tabs.is_empty() && app.active.is_none());
+    }
+
+    fn save_profile(app: &mut HostConApp, name: &str, user: &str, password: &str) {
+        let Some(Dialog::Profile(form)) = &mut app.dialog else {
+            panic!("no profile dialog");
+        };
+        form.name = name.to_owned();
+        form.user = user.to_owned();
+        form.password = password.to_owned();
+        app.apply(Action::ConfirmDialog);
+    }
+
+    #[test]
+    fn a_profile_is_created_renamed_and_deleted_and_hosts_follow() {
+        let mut app = app();
+        app.apply(Action::ShowProfiles);
+        app.apply(Action::NewProfile);
+        save_profile(&mut app, "Admin", r"LAB\admin", "pw-1");
+        assert!(matches!(app.dialog, Some(Dialog::Profiles)));
+        assert_eq!(app.profiles.len(), 1);
+        assert_eq!(app.vault.password("Admin").unwrap(), "pw-1");
+        app.apply(Action::CancelDialog);
+
+        let id = add_host(&mut app, "srv", "h");
+        app.apply(Action::EditHost(id));
+        let Some(Dialog::Host(form)) = &mut app.dialog else {
+            panic!("no dialog");
+        };
+        form.credential = "Admin".into();
+        app.apply(Action::ConfirmDialog);
+
+        // Renaming without typing a password keeps the saved one; the host follows the name.
+        app.apply(Action::EditProfile("Admin".into()));
+        save_profile(&mut app, "Dominio", r"LAB\admin", "");
+        assert_eq!(app.vault.password("Dominio").unwrap(), "pw-1");
+        assert_eq!(app.catalog.effective_credential(id), Some("Dominio"));
+
+        app.apply(Action::AskDeleteProfile("Dominio".into()));
+        app.apply(Action::CancelDialog);
+        assert_eq!(app.profiles.len(), 1);
+        app.apply(Action::AskDeleteProfile("Dominio".into()));
+        app.apply(Action::ConfirmDialog);
+        assert!(app.profiles.is_empty());
+        assert_eq!(app.catalog.effective_credential(id), None);
+    }
+
+    #[test]
+    fn an_incomplete_or_duplicate_profile_keeps_the_dialog_open() {
+        let mut app = app();
+        app.apply(Action::NewProfile);
+        save_profile(&mut app, "Admin", "admin", "");
+        let Some(Dialog::Profile(form)) = &app.dialog else {
+            panic!("dialog closed");
+        };
+        assert_eq!(form.error.as_deref(), Some("La password è obbligatoria."));
+        save_profile(&mut app, "Admin", "admin", "pw");
+
+        app.apply(Action::NewProfile);
+        save_profile(&mut app, "admin", "altro", "pw");
+        assert!(matches!(&app.dialog, Some(Dialog::Profile(f)) if f.error.is_some()));
+        assert_eq!(app.profiles.len(), 1);
+    }
+
+    #[test]
+    fn a_folder_gives_its_profile_to_the_hosts_inside() {
+        let mut app = app();
+        app.apply(Action::NewFolder(None));
+        let Some(Dialog::Folder(form)) = &mut app.dialog else {
+            panic!("no dialog");
+        };
+        form.name = "Clienti".into();
+        form.credential = "Admin".into();
+        app.apply(Action::ConfirmDialog);
+        let folder = app.catalog.folders()[0].id;
+
+        app.apply(Action::SelectFilter(Filter::Folder(folder)));
+        let host = add_host(&mut app, "srv", "h");
+        assert_eq!(app.catalog.effective_credential(host), Some("Admin"));
+
+        app.apply(Action::EditFolder(folder));
+        let Some(Dialog::Folder(form)) = &mut app.dialog else {
+            panic!("no dialog");
+        };
+        form.credential.clear();
+        app.apply(Action::ConfirmDialog);
+        assert_eq!(app.catalog.effective_credential(host), None);
     }
 
     #[test]

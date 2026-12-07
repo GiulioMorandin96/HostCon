@@ -2,6 +2,7 @@
 //! No logic besides small formatting helpers.
 
 use crate::model::{ModelError, Protocol};
+use crate::secrets::SecretsError;
 
 pub const DASHBOARD: &str = "Dashboard";
 pub const SEARCH_HINT: &str = "Cerca… (Ctrl+K)";
@@ -29,7 +30,7 @@ pub const CLOSE: &str = "Chiudi";
 pub const HOST_NEW_TITLE: &str = "Nuova connessione";
 pub const HOST_EDIT_TITLE: &str = "Modifica connessione";
 pub const FOLDER_NEW_TITLE: &str = "Nuova cartella";
-pub const FOLDER_RENAME_TITLE: &str = "Rinomina cartella";
+pub const FOLDER_EDIT_TITLE: &str = "Modifica cartella";
 pub const FIELD_NAME: &str = "Nome";
 pub const FIELD_ADDRESS: &str = "Indirizzo";
 pub const FIELD_PROTOCOL: &str = "Protocollo";
@@ -40,6 +41,20 @@ pub const FIELD_CREDENTIAL: &str = "Profilo credenziali";
 pub const FIELD_NOTES: &str = "Note";
 pub const FIELD_FAVORITE: &str = "Tra i preferiti";
 pub const ADDRESS_HINT: &str = "nome o indirizzo IP";
+
+pub const PROFILES: &str = "Credenziali";
+pub const PROFILES_INTRO: &str =
+    "Utente e password riusabili. Stanno nell'archivio credenziali di Windows, mai su file.";
+pub const NO_PROFILES: &str = "Nessun profilo.";
+pub const NEW_PROFILE: &str = "+ Profilo";
+pub const PROFILE_NEW_TITLE: &str = "Nuovo profilo";
+pub const PROFILE_EDIT_TITLE: &str = "Modifica profilo";
+pub const FIELD_USER: &str = "Utente";
+pub const USER_HINT: &str = "utente oppure DOMINIO\\utente";
+pub const FIELD_PASSWORD: &str = "Password";
+pub const PASSWORD_KEEP_HINT: &str = "vuota = resta quella salvata";
+pub const INHERIT_CREDENTIAL: &str = "(dalla cartella)";
+pub const NO_CREDENTIAL: &str = "(nessuno)";
 
 pub const EMPTY_CATALOG: &str =
     "Nessuna connessione salvata.\nAggiungine una con «+ Nuova connessione».";
@@ -96,5 +111,36 @@ pub fn model_error(error: &ModelError) -> String {
         ModelError::UnknownFolder(_) => "La cartella non esiste più.".to_owned(),
         ModelError::UnknownHost(_) => "La connessione non esiste più.".to_owned(),
         ModelError::DuplicateId(_) => "L'elenco delle connessioni è incoerente.".to_owned(),
+    }
+}
+
+/// A profile named by a host or folder but absent from the credential store of this PC.
+pub fn missing_profile(name: &str) -> String {
+    format!("{name} (non trovato)")
+}
+
+pub fn confirm_delete_profile(name: &str, folders: usize, hosts: usize) -> String {
+    let used = match (folders, hosts) {
+        (0, 0) => "Nessuna connessione lo usa.".to_owned(),
+        (f, h) => format!("Lo usano {h} connessioni e {f} cartelle: resteranno senza profilo."),
+    };
+    format!("Eliminare il profilo «{name}»?\n{used}")
+}
+
+pub fn profiles_failed(reason: &str) -> String {
+    format!("Impossibile leggere i profili di credenziali: {reason}")
+}
+
+pub fn secrets_error(error: &SecretsError) -> String {
+    match error {
+        SecretsError::EmptyName => "Il nome è obbligatorio.".to_owned(),
+        SecretsError::EmptyUser => "L'utente è obbligatorio.".to_owned(),
+        SecretsError::EmptyPassword => "La password è obbligatoria.".to_owned(),
+        SecretsError::PasswordTooLong => "La password è troppo lunga.".to_owned(),
+        SecretsError::Duplicate => "Esiste già un profilo con questo nome.".to_owned(),
+        SecretsError::NotFound => "Il profilo non esiste più.".to_owned(),
+        SecretsError::Store(code) => {
+            format!("L'archivio credenziali di Windows ha risposto con l'errore {code:#010x}.")
+        }
     }
 }

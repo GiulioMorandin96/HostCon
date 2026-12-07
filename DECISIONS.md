@@ -35,3 +35,5 @@ Formato: contesto, decisione, conseguenze. Una decisione non si cancella: si sup
 **Decisione.** `connections.toml` contiene solo dati non segreti e il nome del profilo credenziali. I segreti stanno nell'archivio credenziali di Windows.
 
 **Conseguenze.** Il file si può copiare e sincronizzare senza rischi. Le credenziali non migrano da un PC all'altro con il file: vanno reinserite (o importate) sul nuovo PC.
+
+**Applicazione (issue #4).** Modulo `secrets`: un profilo è una voce generica dell'archivio credenziali, `HostCon/profilo/<nome>`, con utente e password; l'elenco dei profili si legge dall'archivio stesso, quindi il formato di `connections.toml` non cambia. Si usano le API `CredRead`/`CredWrite`/`CredEnumerate` con il crate `windows` (lo stesso che servirà per l'RDP incorporato) invece di `keyring`, che non elenca le voci. Il divieto di `unsafe` passa da `forbid` a `deny` a livello di crate, così i soli moduli dichiarati possono usarlo. Host e cartelle che nominano un profilo assente su questo PC lo mostrano come «non trovato».

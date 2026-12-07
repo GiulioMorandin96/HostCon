@@ -6,8 +6,11 @@ use eframe::egui::{
     UiBuilder, vec2,
 };
 
-use crate::app::{Action, Dialog, FolderForm, HostConApp, HostForm, title_with_version};
+use crate::app::{
+    Action, Dialog, FolderForm, HostConApp, HostForm, ProfileForm, title_with_version,
+};
 use crate::model::{Catalog, Host, Id, Protocol};
+use crate::secrets::Profile;
 use crate::text;
 use crate::view::{self, Filter};
 
@@ -175,8 +178,8 @@ fn side_list(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
                             folder_actions.push(Action::NewFolder(Some(id)));
                             ui.close();
                         }
-                        if ui.button(text::RENAME).clicked() {
-                            folder_actions.push(Action::RenameFolder(id));
+                        if ui.button(text::EDIT).clicked() {
+                            folder_actions.push(Action::EditFolder(id));
                             ui.close();
                         }
                         if ui.button(text::DELETE).clicked() {
@@ -187,9 +190,14 @@ fn side_list(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
                 });
             }
         });
-    if ui.button(text::NEW_FOLDER).clicked() {
-        folder_actions.push(Action::NewFolder(None));
-    }
+    ui.horizontal(|ui| {
+        if ui.button(text::NEW_FOLDER).clicked() {
+            folder_actions.push(Action::NewFolder(None));
+        }
+        if ui.button(text::PROFILES).clicked() {
+            folder_actions.push(Action::ShowProfiles);
+        }
+    });
     actions.extend(folder_actions);
 }
 
@@ -297,21 +305,36 @@ fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
         return;
     };
     let catalog = &app.catalog;
+    let profiles = &app.profiles;
     let modal = egui::Modal::new(egui::Id::unique("dialog")).show(ctx, |ui| {
         ui.set_width(380.0);
+        // `None`: nothing to confirm, the dialog only closes.
         let confirm_label = match dialog {
             Dialog::Host(form) => {
-                host_form(ui, catalog, form);
-                text::SAVE
+                host_form(ui, catalog, profiles, form);
+                Some(text::SAVE)
             }
             Dialog::Folder(form) => {
-                folder_form(ui, form);
-                text::SAVE
+                folder_form(ui, profiles, form);
+                Some(text::SAVE)
+            }
+            Dialog::Profiles => {
+                profile_list(ui, profiles, actions);
+                None
+            }
+            Dialog::Profile(form) => {
+                profile_form(ui, form);
+                Some(text::SAVE)
+            }
+            Dialog::DeleteProfile(name) => {
+                let (folders, hosts) = catalog.credential_users(name);
+                ui.label(text::confirm_delete_profile(name, folders, hosts));
+                Some(text::DELETE)
             }
             Dialog::DeleteHost(id) => {
                 let name = catalog.host(*id).map(|h| h.name.as_str()).unwrap_or("");
                 ui.label(text::confirm_delete_host(name));
-                text::DELETE
+                Some(text::DELETE)
             }
             Dialog::DeleteFolder(id) => {
                 let name = catalog.folder(*id).map(|f| f.name.as_str()).unwrap_or("");
@@ -322,15 +345,22 @@ fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
                     .filter(|h| h.folder.is_some_and(|f| inside.contains(&f)))
                     .count();
                 ui.label(text::confirm_delete_folder(name, inside.len() - 1, hosts));
-                text::DELETE
+                Some(text::DELETE)
             }
         };
         ui.add_space(10.0);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button(confirm_label).clicked() {
+            if let Some(label) = confirm_label
+                && ui.button(label).clicked()
+            {
                 actions.push(Action::ConfirmDialog);
             }
-            if ui.button(text::CANCEL).clicked() {
+            let leave = if confirm_label.is_some() {
+                text::CANCEL
+            } else {
+                text::CLOSE
+            };
+            if ui.button(leave).clicked() {
                 actions.push(Action::CancelDialog);
             }
         });
@@ -340,7 +370,7 @@ fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
     }
 }
 
-fn host_form(ui: &mut egui::Ui, catalog: &Catalog, form: &mut HostForm) {
+fn host_form(ui: &mut egui::Ui, catalog: &Catalog, profiles: &[Profile], form: &mut HostForm) {
     let title = if form.id.is_some() {
         text::HOST_EDIT_TITLE
     } else {
@@ -409,9 +439,14 @@ fn host_form(ui: &mut egui::Ui, catalog: &Catalog, form: &mut HostForm) {
                 .labelled_by(label.id);
                 ui.end_row();
 
-                ui.label(text::FIELD_CREDENTIAL);
-                ui.add(
-                    egui::TextEdit::singleline(&mut form.credential).desired_width(f32::INFINITY),
+                let label = ui.label(text::FIELD_CREDENTIAL);
+                credential_choice(
+                    ui,
+                    "host_credential",
+                    label.id,
+                    profiles,
+                    &mut form.credential,
+                    text::INHERIT_CREDENTIAL,
                 );
                 ui.end_row();
 
@@ -431,20 +466,144 @@ fn host_form(ui: &mut egui::Ui, catalog: &Catalog, form: &mut HostForm) {
     form_error(ui, form.error.as_deref());
 }
 
-fn folder_form(ui: &mut egui::Ui, form: &mut FolderForm) {
+fn folder_form(ui: &mut egui::Ui, profiles: &[Profile], form: &mut FolderForm) {
     let title = if form.id.is_some() {
-        text::FOLDER_RENAME_TITLE
+        text::FOLDER_EDIT_TITLE
     } else {
         text::FOLDER_NEW_TITLE
     };
     ui.heading(title);
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        let label = ui.label(text::FIELD_NAME);
-        ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(f32::INFINITY))
-            .labelled_by(label.id)
-            .request_focus();
+    egui::Grid::new("folder_form")
+        .num_columns(2)
+        .spacing(vec2(12.0, 8.0))
+        .show(ui, |ui| {
+            let label = ui.label(text::FIELD_NAME);
+            let name = ui
+                .add(egui::TextEdit::singleline(&mut form.name).desired_width(f32::INFINITY))
+                .labelled_by(label.id);
+            if form.name.is_empty() {
+                name.request_focus();
+            }
+            ui.end_row();
+
+            let label = ui.label(text::FIELD_CREDENTIAL);
+            credential_choice(
+                ui,
+                "folder_credential",
+                label.id,
+                profiles,
+                &mut form.credential,
+                text::NO_CREDENTIAL,
+            );
+            ui.end_row();
+        });
+    form_error(ui, form.error.as_deref());
+}
+
+/// Picks a credential profile by name; an empty `value` means "none of its own".
+fn credential_choice(
+    ui: &mut egui::Ui,
+    salt: &str,
+    label: egui::Id,
+    profiles: &[Profile],
+    value: &mut String,
+    none_label: &str,
+) {
+    let known = |name: &str| {
+        profiles
+            .iter()
+            .any(|p| p.name.to_lowercase() == name.to_lowercase())
+    };
+    let selected = match value.as_str() {
+        "" => none_label.to_owned(),
+        name if known(name) => name.to_owned(),
+        name => text::missing_profile(name),
+    };
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(selected)
+        .width(240.0)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(value, String::new(), none_label);
+            for profile in profiles {
+                ui.selectable_value(value, profile.name.clone(), &profile.name);
+            }
+        })
+        .response
+        .labelled_by(label);
+}
+
+fn profile_list(ui: &mut egui::Ui, profiles: &[Profile], actions: &mut Vec<Action>) {
+    ui.heading(text::PROFILES);
+    ui.weak(text::PROFILES_INTRO);
+    ui.add_space(6.0);
+    if profiles.is_empty() {
+        ui.weak(text::NO_PROFILES);
+    }
+    egui::ScrollArea::vertical()
+        .max_height(260.0)
+        .show(ui, |ui| {
+            egui::Grid::new("profiles")
+                .num_columns(3)
+                .spacing(vec2(12.0, 6.0))
+                .show(ui, |ui| {
+                    for profile in profiles {
+                        ui.strong(&profile.name);
+                        ui.weak(&profile.user);
+                        ui.horizontal(|ui| {
+                            if ui.small_button(text::EDIT).clicked() {
+                                actions.push(Action::EditProfile(profile.name.clone()));
+                            }
+                            if ui.small_button(text::DELETE).clicked() {
+                                actions.push(Action::AskDeleteProfile(profile.name.clone()));
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+        });
+    ui.add_space(6.0);
+    if ui.button(text::NEW_PROFILE).clicked() {
+        actions.push(Action::NewProfile);
+    }
+}
+
+fn profile_form(ui: &mut egui::Ui, form: &mut ProfileForm) {
+    let editing = form.original.is_some();
+    ui.heading(if editing {
+        text::PROFILE_EDIT_TITLE
+    } else {
+        text::PROFILE_NEW_TITLE
     });
+    ui.add_space(6.0);
+    egui::Grid::new("profile_form")
+        .num_columns(2)
+        .spacing(vec2(12.0, 8.0))
+        .show(ui, |ui| {
+            let label = ui.label(text::FIELD_NAME);
+            ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(f32::INFINITY))
+                .labelled_by(label.id);
+            ui.end_row();
+
+            let label = ui.label(text::FIELD_USER);
+            ui.add(
+                egui::TextEdit::singleline(&mut form.user)
+                    .hint_text(text::USER_HINT)
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(label.id);
+            ui.end_row();
+
+            let label = ui.label(text::FIELD_PASSWORD);
+            let mut password = egui::TextEdit::singleline(&mut form.password)
+                .password(true)
+                .desired_width(f32::INFINITY);
+            if editing {
+                password = password.hint_text(text::PASSWORD_KEEP_HINT);
+            }
+            ui.add(password).labelled_by(label.id);
+            ui.end_row();
+        });
     form_error(ui, form.error.as_deref());
 }
 
