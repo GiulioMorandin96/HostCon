@@ -286,7 +286,7 @@ pub struct HostConApp {
     /// Where the catalog is saved; `None` when it must not be written (load failed, tests).
     path: Option<PathBuf>,
     /// A problem or a notice to show at the bottom of the window.
-    pub error: Option<String>,
+    pub message: Option<Message>,
     pub filter: Filter,
     pub search: String,
     /// Set by Ctrl+K: the search box takes the keyboard on the next frame.
@@ -328,6 +328,21 @@ pub struct HostConApp {
     next_quick_id: Id,
 }
 
+/// What the bar at the bottom of the window says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageKind {
+    /// Something went wrong or needs the user: shown in the error color.
+    Error,
+    /// The outcome of something that went well: shown in the normal color.
+    Info,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub kind: MessageKind,
+    pub text: String,
+}
+
 /// The settings being edited.
 pub struct SettingsForm {
     pub reachability: bool,
@@ -356,6 +371,27 @@ fn reach_targets(catalog: &Catalog) -> Vec<Target> {
 const IMPORT_PATTERNS: &str = "*.xml;*.rdp";
 
 impl HostConApp {
+    /// Shows a problem in the bar at the bottom, in the error color.
+    pub fn show_error(&mut self, text: String) {
+        self.message = Some(Message {
+            kind: MessageKind::Error,
+            text,
+        });
+    }
+
+    /// Shows the outcome of something that went well, in the normal color.
+    pub fn show_info(&mut self, text: String) {
+        self.message = Some(Message {
+            kind: MessageKind::Info,
+            text,
+        });
+    }
+
+    /// The text in the bar at the bottom, if any.
+    pub fn message_text(&self) -> Option<&str> {
+        self.message.as_ref().map(|m| m.text.as_str())
+    }
+
     /// Reads the saved connections. On failure starts empty, says why, and never writes:
     /// the file on disk is left untouched.
     pub fn load() -> Self {
@@ -364,7 +400,7 @@ impl HostConApp {
                 Ok((catalog, path)) => Self::with_catalog(catalog, Some(path)).on_this_pc(),
                 Err(error) => {
                     let mut app = Self::with_catalog(Catalog::default(), None).on_this_pc();
-                    app.error = Some(text::load_failed(&error.to_string()));
+                    app.show_error(text::load_failed(&error.to_string()));
                     app
                 }
             };
@@ -375,7 +411,7 @@ impl HostConApp {
             Ok((settings, path)) => app = app.with_settings(settings, Some(path)),
             Err(error) => {
                 app = app.with_settings(Settings::default(), None);
-                app.error = Some(text::settings_load_failed(&error.to_string()));
+                app.show_error(text::settings_load_failed(&error.to_string()));
             }
         }
         app
@@ -412,7 +448,7 @@ impl HostConApp {
         match self.vault.list() {
             Ok(profiles) => self.profiles = profiles,
             Err(error) => {
-                self.error = Some(text::profiles_failed(&text::secrets_error(&error)));
+                self.show_error(text::profiles_failed(&text::secrets_error(&error)));
             }
         }
     }
@@ -423,7 +459,7 @@ impl HostConApp {
         Self {
             catalog,
             path,
-            error: None,
+            message: None,
             filter: Filter::All,
             search: String::new(),
             focus_search: false,
@@ -613,7 +649,7 @@ impl HostConApp {
                 });
             }
             Action::ImportFiles(paths) => self.start_import(move || paths),
-            Action::DismissNotice => self.error = None,
+            Action::DismissNotice => self.message = None,
             // Leaving a profile dialog goes back to the list of profiles.
             Action::CancelDialog => {
                 self.dialog = match self.dialog.take() {
@@ -698,10 +734,10 @@ impl HostConApp {
             Err(error @ SessionError::StartTerminal(_)) => {
                 let name = host.name.clone();
                 self.open_ssh_external(host);
-                self.error = Some(text::embedded_unavailable(&name, &error));
+                self.show_error(text::embedded_unavailable(&name, &error));
             }
             // Windows Terminal would fail the same way.
-            Err(error) => self.error = Some(text::session_failed(&host.name, &error)),
+            Err(error) => self.show_error(text::session_failed(&host.name, &error)),
         }
     }
 
@@ -720,7 +756,7 @@ impl HostConApp {
             Err(error) => {
                 let name = host.name.clone();
                 self.open_rdp_external(host);
-                self.error = Some(text::embedded_unavailable(&name, &error));
+                self.show_error(text::embedded_unavailable(&name, &error));
             }
         }
     }
@@ -904,7 +940,7 @@ impl HostConApp {
                 .find(|p| p.name.to_lowercase() == name.to_lowercase())
                 .cloned();
             if profile.is_none() {
-                self.error = Some(text::profile_not_here_ssh(name));
+                self.show_error(text::profile_not_here_ssh(name));
             }
         }
         let user = host
@@ -951,11 +987,11 @@ impl HostConApp {
                 password,
             }),
             Some((_, Err(error))) => {
-                self.error = Some(text::profiles_failed(&text::secrets_error(&error)));
+                self.show_error(text::profiles_failed(&text::secrets_error(&error)));
                 None
             }
             None => {
-                self.error = Some(text::profile_not_here(name));
+                self.show_error(text::profile_not_here(name));
                 None
             }
         }
@@ -964,7 +1000,7 @@ impl HostConApp {
     /// Picks up what the session threads had to say.
     fn collect_notices(&mut self) {
         for notice in self.launcher.notices() {
-            self.error = Some(match notice {
+            self.show_error(match notice {
                 Notice::Failed { host, error } => text::session_failed(&host, &error),
                 Notice::AlreadySaved { host } => text::credentials_already_saved(&host),
             });
@@ -1116,7 +1152,7 @@ impl HostConApp {
                             self.persist();
                         }
                     }
-                    Err(error) => self.error = Some(text::secrets_error(&error)),
+                    Err(error) => self.show_error(text::secrets_error(&error)),
                 }
                 self.refresh_profiles();
                 self.dialog = Some(Dialog::Profiles);
@@ -1206,7 +1242,7 @@ impl HostConApp {
             });
         match started {
             Ok(_) => self.import = Some(receiver),
-            Err(error) => self.error = Some(text::import_failed(&ImportError::Thread(error))),
+            Err(error) => self.show_error(text::import_failed(&ImportError::Thread(error))),
         }
     }
 
@@ -1223,7 +1259,7 @@ impl HostConApp {
         self.import = None;
         match read {
             Some(Ok(plan)) => self.dialog = Some(Dialog::Import(plan)),
-            Some(Err(error)) => self.error = Some(text::import_failed(&error)),
+            Some(Err(error)) => self.show_error(text::import_failed(&error)),
             None => {}
         }
     }
@@ -1237,13 +1273,13 @@ impl HostConApp {
         match result {
             Ok(summary) => {
                 self.catalog = catalog;
-                self.error = None;
+                self.message = None;
                 self.persist();
-                if self.error.is_none() {
-                    self.error = Some(text::import_done(&summary));
+                if self.message.is_none() {
+                    self.show_info(text::import_done(&summary));
                 }
             }
-            Err(error) => self.error = Some(text::import_apply_failed(&error)),
+            Err(error) => self.show_error(text::import_apply_failed(&error)),
         }
     }
 
@@ -1251,8 +1287,8 @@ impl HostConApp {
     fn persist(&mut self) {
         if let Some(path) = &self.path {
             match store::save(path, &self.catalog) {
-                Ok(()) => self.error = None,
-                Err(error) => self.error = Some(text::save_failed(&error.to_string())),
+                Ok(()) => self.message = None,
+                Err(error) => self.show_error(text::save_failed(&error.to_string())),
             }
         }
     }
@@ -1831,9 +1867,9 @@ mod tests {
 
         app.apply(Action::OpenExternal(id));
         assert!(recorded_rdp(&recorder).login.is_none());
-        assert!(app.error.as_deref().unwrap().contains("Altro PC"));
+        assert!(app.message_text().unwrap().contains("Altro PC"));
         app.apply(Action::DismissNotice);
-        assert!(app.error.is_none());
+        assert!(app.message.is_none());
     }
 
     #[test]
@@ -2038,7 +2074,9 @@ mod tests {
         assert_eq!(app.catalog.hosts().len(), 3);
         assert_eq!(app.profiles.len(), 1);
         assert_eq!(app.profiles[0].user, "admin");
-        assert!(app.error.as_deref().unwrap().starts_with("Importate 3"));
+        assert!(app.message_text().unwrap().starts_with("Importate 3"));
+        // A good outcome, not a problem: shown in the normal color.
+        assert_eq!(app.message.as_ref().unwrap().kind, MessageKind::Info);
         let dc01 = app
             .catalog
             .hosts()
@@ -2065,11 +2103,11 @@ mod tests {
         wait_import(&mut app);
         assert!(app.dialog.is_none() && app.catalog.hosts().is_empty());
         assert!(
-            app.error
-                .as_deref()
+            app.message_text()
                 .unwrap()
                 .starts_with("Importazione non riuscita")
         );
+        assert_eq!(app.message.as_ref().unwrap().kind, MessageKind::Error);
     }
 
     #[test]
@@ -2093,7 +2131,7 @@ mod tests {
         assert_eq!(job.host.protocol, Protocol::Telnet);
         assert_eq!((job.user, job.password_profile), (None, None));
         assert_eq!((app.tabs.len(), app.active), (1, Some(0)));
-        assert!(app.tabs[0].is_terminal() && app.error.is_none());
+        assert!(app.tabs[0].is_terminal() && app.message.is_none());
 
         app.apply(Action::OpenExternal(id));
         assert!(recorded_ssh(&recorder).user.is_none());

@@ -8,8 +8,8 @@ use eframe::egui::{
 };
 
 use crate::app::{
-    Action, Dialog, FolderForm, HostConApp, HostForm, ProfileForm, QuickProfileForm, SettingsForm,
-    title_with_version,
+    Action, Dialog, FolderForm, HostConApp, HostForm, MessageKind, ProfileForm, QuickProfileForm,
+    SettingsForm, title_with_version,
 };
 use crate::import::{Plan, Source};
 use crate::model::{Catalog, Host, Id, Protocol};
@@ -47,15 +47,17 @@ pub fn draw(app: &mut HostConApp, root: &mut egui::Ui) -> Vec<Action> {
 
     egui::Panel::top("tabs").show(root, |ui| tab_strip(app, ui, &mut actions));
 
-    if let Some(error) = &app.error {
+    if let Some(message) = &app.message {
         egui::Panel::bottom("problem").show(root, |ui| {
             ui.horizontal(|ui| {
                 if ui.small_button("×").on_hover_text(text::CLOSE).clicked() {
                     actions.push(Action::DismissNotice);
                 }
-                ui.add(egui::Label::new(
-                    RichText::new(error).color(ui.visuals().error_fg_color),
-                ));
+                let color = match message.kind {
+                    MessageKind::Error => ui.visuals().error_fg_color,
+                    MessageKind::Info => ui.visuals().text_color(),
+                };
+                ui.add(egui::Label::new(RichText::new(&message.text).color(color)));
             });
         });
     }
