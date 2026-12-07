@@ -76,6 +76,9 @@ pub struct Folder {
     /// Small picture shown before the name; `None` for none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<FolderIcon>,
+    /// The icon in colour (Windows' own emoji) instead of black and white.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub icon_color: bool,
 }
 
 /// The pictures a folder can wear, to tell folders apart at a glance. A short fixed list:
@@ -461,6 +464,7 @@ impl Catalog {
             parent,
             credential: None,
             icon: None,
+            icon_color: false,
         });
         Ok(id)
     }
@@ -516,8 +520,16 @@ impl Catalog {
         Ok(())
     }
 
-    pub fn set_folder_icon(&mut self, id: Id, icon: Option<FolderIcon>) -> Result<(), ModelError> {
-        self.folder_mut(id)?.icon = icon;
+    /// `color` is kept only with an icon.
+    pub fn set_folder_icon(
+        &mut self,
+        id: Id,
+        icon: Option<FolderIcon>,
+        color: bool,
+    ) -> Result<(), ModelError> {
+        let folder = self.folder_mut(id)?;
+        folder.icon = icon;
+        folder.icon_color = color && icon.is_some();
         Ok(())
     }
 

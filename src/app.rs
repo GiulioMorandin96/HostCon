@@ -252,6 +252,8 @@ pub struct FolderForm {
     /// Profile inherited by the hosts below; empty for none.
     pub credential: String,
     pub icon: Option<FolderIcon>,
+    /// The icon in colour instead of black and white.
+    pub icon_color: bool,
     pub error: Option<String>,
 }
 
@@ -355,6 +357,8 @@ pub struct HostConApp {
     launcher: Box<dyn Launcher>,
     /// Whether the launcher already knows how to wake the interface.
     waker_set: bool,
+    /// Whether the colour emoji font family is declared (see `emoji`).
+    fonts_set: bool,
     /// Handle of the main window, which hosts the RDP sessions.
     parent: Option<isize>,
     /// Where a session tab shows its session, in points; set by `ui` on every frame.
@@ -536,6 +540,7 @@ impl HostConApp {
             profiles: Vec::new(),
             launcher: Box::new(Recorder::default()),
             waker_set: false,
+            fonts_set: false,
             parent: None,
             session_area: egui::Rect::NOTHING,
             pixels_per_point: 1.0,
@@ -674,6 +679,7 @@ impl HostConApp {
                     name: String::new(),
                     credential: String::new(),
                     icon: None,
+                    icon_color: false,
                     error: None,
                 }));
             }
@@ -685,6 +691,7 @@ impl HostConApp {
                         name: folder.name.clone(),
                         credential: folder.credential.clone().unwrap_or_default(),
                         icon: folder.icon,
+                        icon_color: folder.icon_color,
                         error: None,
                     }));
                 }
@@ -1332,7 +1339,7 @@ impl HostConApp {
                 let result = saved.and_then(|id| {
                     self.catalog
                         .set_folder_credential(id, Some(form.credential.clone()))?;
-                    self.catalog.set_folder_icon(id, form.icon)
+                    self.catalog.set_folder_icon(id, form.icon, form.icon_color)
                 });
                 match result {
                     Ok(()) => self.persist(),
@@ -1566,6 +1573,10 @@ impl HostConApp {
     /// session windows put where the drawing left room for them.
     pub fn frame(&mut self, root: &mut egui::Ui) {
         let ctx = root.ctx().clone();
+        if !self.fonts_set {
+            crate::emoji::install(&ctx);
+            self.fonts_set = true;
+        }
         if !self.waker_set {
             let waker = ctx.clone();
             self.launcher

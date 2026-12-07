@@ -438,18 +438,22 @@ protocol = \"rdp\"
         let mut catalog = sample();
         let clients = catalog.folders()[0].id;
         catalog
-            .set_folder_icon(clients, Some(FolderIcon::Linux))
+            .set_folder_icon(clients, Some(FolderIcon::Linux), true)
             .unwrap();
         let dir = TempDir::new("folder-icon");
         save(&dir.file(), &catalog).unwrap();
         let text = fs::read_to_string(dir.file()).unwrap();
         assert!(
-            text.starts_with("version = 1\n") && text.contains("icon = \"linux\""),
+            text.starts_with("version = 1\n")
+                && text.contains("icon = \"linux\"")
+                && text.contains("icon_color = true"),
             "{text}"
         );
         assert_eq!(load(&dir.file()).unwrap(), catalog);
 
-        catalog.set_folder_icon(clients, None).unwrap();
+        // Colour without an icon is not kept.
+        catalog.set_folder_icon(clients, None, true).unwrap();
+        assert!(!catalog.folders()[0].icon_color);
         let text = toml::to_string_pretty(&catalog).unwrap();
         assert!(!text.contains("icon"), "{text}");
 

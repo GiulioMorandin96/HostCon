@@ -158,10 +158,14 @@ fn a_folder_gets_an_icon_shown_before_its_name() {
     harness.run();
     harness.get_by_label("🐧").click();
     harness.run();
+    // In colour the icons come from Windows' own emoji font.
+    harness.get_by_label(text::ICON_COLOR).click();
+    harness.run();
     harness.get_by_label(text::SAVE).click();
     harness.run();
     let folder = harness.state().catalog.folders().last().cloned().unwrap();
     assert_eq!(folder.icon, Some(FolderIcon::Linux));
+    assert!(folder.icon_color);
     harness.get_by_role_and_label(Role::Button, "🐧 Server Linux");
 
     // Back to no icon.
