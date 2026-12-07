@@ -6,6 +6,34 @@ use crate::secrets::SecretsError;
 use crate::session::SessionError;
 use crate::session::ssh_command::BadValue;
 
+/// Where the passwords are, after «in»: the credential store of this system.
+#[cfg(windows)]
+macro_rules! in_store {
+    () => {
+        "nell'archivio credenziali di Windows"
+    };
+}
+#[cfg(not(windows))]
+macro_rules! in_store {
+    () => {
+        "nel Portachiavi del Mac"
+    };
+}
+
+/// The credential store of this system, at the start of a sentence.
+#[cfg(windows)]
+macro_rules! the_store {
+    () => {
+        "L'archivio credenziali di Windows"
+    };
+}
+#[cfg(not(windows))]
+macro_rules! the_store {
+    () => {
+        "Il Portachiavi"
+    };
+}
+
 pub const DASHBOARD: &str = "Dashboard";
 pub const SEARCH_HINT: &str = "Cerca… (Ctrl+K)";
 pub const NEW_HOST: &str = "+ Nuova connessione";
@@ -50,8 +78,11 @@ pub const ADDRESS_HINT: &str = "nome o indirizzo IP";
 pub const WEB_ADDRESS_HINT: &str = "nome, IP o indirizzo completo (https://…)";
 
 pub const PROFILES: &str = "Credenziali";
-pub const PROFILES_INTRO: &str =
-    "Utente e password riusabili. Stanno nell'archivio credenziali di Windows, mai su file.";
+pub const PROFILES_INTRO: &str = concat!(
+    "Utente e password riusabili. Stanno ",
+    in_store!(),
+    ", mai su file."
+);
 pub const NO_PROFILES: &str = "Nessun profilo.";
 pub const NEW_PROFILE: &str = "+ Profilo";
 pub const PROFILE_NEW_TITLE: &str = "Nuovo profilo";
@@ -103,8 +134,12 @@ pub fn import_folders(folders: usize, into: Option<&str>) -> String {
 
 pub fn import_profiles(profiles: usize) -> String {
     format!(
-        "Profili di credenziali: {profiles} (utente e password, nell'archivio di Windows; \
-         uno già uguale si riusa)"
+        concat!(
+            "Profili di credenziali: {} (utente e password, ",
+            in_store!(),
+            "; uno già uguale si riusa)"
+        ),
+        profiles
     )
 }
 
@@ -386,10 +421,10 @@ pub fn secrets_error(error: &SecretsError) -> String {
         SecretsError::Duplicate => "Esiste già un profilo con questo nome.".to_owned(),
         SecretsError::NotFound => "Il profilo non esiste più.".to_owned(),
         SecretsError::Store(code) => {
-            format!("L'archivio credenziali di Windows ha risposto con l'errore {code:#010x}.")
-        }
-        SecretsError::Unavailable => {
-            "Su questo sistema HostCon non può ancora salvare le credenziali.".to_owned()
+            format!(
+                concat!(the_store!(), " ha risposto con l'errore {:#010x}."),
+                code
+            )
         }
     }
 }
@@ -458,7 +493,11 @@ pub fn profile_not_here_ssh(name: &str) -> String {
 }
 
 pub const NOT_NOW: &str = "Non ora";
-pub const QUICK_PROFILE_INTRO: &str = "Salvate nell'archivio credenziali di Windows come profilo di questa connessione. Si possono cambiare da «Credenziali».";
+pub const QUICK_PROFILE_INTRO: &str = concat!(
+    "Salvate ",
+    in_store!(),
+    " come profilo di questa connessione. Si possono cambiare da «Credenziali»."
+);
 
 pub fn quick_profile_title(host: &str) -> String {
     format!("Credenziali per «{host}»")
