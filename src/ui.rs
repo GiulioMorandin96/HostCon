@@ -8,30 +8,27 @@ use eframe::egui::{
 };
 
 use crate::app::{
-    Action, Dialog, FolderForm, HostConApp, HostForm, ProfileForm, QuickProfileForm,
+    Action, Dialog, FolderForm, HostConApp, HostForm, ProfileForm, QuickProfileForm, SettingsForm,
     title_with_version,
 };
 use crate::import::{Plan, Source};
 use crate::model::{Catalog, Host, Id, Protocol};
+use crate::reachability::Reach;
 use crate::secrets::Profile;
+use crate::settings::Theme;
 use crate::terminal_view::{self, Keyboard};
 use crate::text;
 use crate::view::{self, Filter};
 
 const CARD_SIZE: egui::Vec2 = vec2(236.0, 74.0);
 const SIDE_WIDTH: f32 = 190.0;
+/// The dot of a host that answered.
+const REACH_UP: Color32 = Color32::from_rgb(0x3a, 0xb0, 0x5c);
 
 pub fn draw(app: &mut HostConApp, root: &mut egui::Ui) -> Vec<Action> {
     let mut actions = Vec::new();
 
-    // In a terminal Ctrl+K belongs to the program (it cuts the line in the shell).
-    if !app.terminal_has_keyboard()
-        && root.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K))
-        && app.dialog.is_none()
-    {
-        actions.push(Action::ShowDashboard);
-        app.focus_search = true;
-    }
+    shortcuts(app, root, &mut actions);
 
     // Files dropped on the window are imported (mRemoteNG or `.rdp`).
     if app.dialog.is_none() && !app.importing() {
@@ -103,6 +100,42 @@ pub fn draw(app: &mut HostConApp, root: &mut egui::Ui) -> Vec<Action> {
 
     dialog(app, root.ctx(), &mut actions);
     actions
+}
+
+/// The keyboard shortcuts (listed in `text::SHORTCUT_LIST`). Taken before anything is drawn,
+/// so that the terminal does not get them. None while a dialog is open.
+fn shortcuts(app: &mut HostConApp, root: &mut egui::Ui, actions: &mut Vec<Action>) {
+    if app.dialog.is_some() {
+        return;
+    }
+    let pressed =
+        |modifiers: Modifiers, key: Key| root.input_mut(|i| i.consume_key(modifiers, key));
+    // Shift first: without it, Ctrl+Tab would also match Ctrl+Maiusc+Tab.
+    if pressed(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab) {
+        actions.push(Action::PreviousTab);
+    } else if pressed(Modifiers::CTRL, Key::Tab) {
+        actions.push(Action::NextTab);
+    }
+    if pressed(Modifiers::CTRL, Key::F4)
+        && let Some(index) = app.active
+    {
+        actions.push(Action::CloseTab(index));
+    }
+    // In a terminal these keys belong to the program (Ctrl+K cuts the line, Ctrl+N is the
+    // next command in the history).
+    if app.terminal_has_keyboard() {
+        return;
+    }
+    if pressed(Modifiers::CTRL, Key::K) {
+        actions.push(Action::ShowDashboard);
+        app.focus_search = true;
+    }
+    if pressed(Modifiers::CTRL, Key::N) {
+        actions.push(Action::NewHost);
+    }
+    if pressed(Modifiers::CTRL, Key::Comma) {
+        actions.push(Action::ShowSettings);
+    }
 }
 
 /// Dashboard, the tabs, and on the right what can be done with the session in front. No
@@ -192,11 +225,15 @@ fn dashboard(app: &mut HostConApp, root: &mut egui::Ui, actions: &mut Vec<Action
                 search.request_focus();
             }
             let enter = search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            if enter
-                && let Some(first) =
+            // `rdp 10.0.0.5`, `ssh root@host`: Enter connects to it rather than to a result.
+            if enter {
+                if let Some(host) = view::quick_connect(&app.search) {
+                    actions.push(Action::QuickConnect(host));
+                } else if let Some(first) =
                     view::visible_hosts(&app.catalog, app.filter, &app.search).first()
-            {
-                actions.push(Action::OpenHost(first.id));
+                {
+                    actions.push(Action::OpenHost(first.id));
+                }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button(text::NEW_HOST).clicked() {
@@ -206,7 +243,19 @@ fn dashboard(app: &mut HostConApp, root: &mut egui::Ui, actions: &mut Vec<Action
         });
         ui.add_space(6.0);
 
+        let quick = view::quick_connect(&app.search);
+        let has_quick = quick.is_some();
+        if let Some(host) = quick {
+            if ui.button(text::quick_connect(&host.name)).clicked() {
+                actions.push(Action::QuickConnect(host));
+            }
+            ui.add_space(6.0);
+        }
+
         let hosts = view::visible_hosts(&app.catalog, app.filter, &app.search);
+        if hosts.is_empty() && has_quick {
+            return;
+        }
         if hosts.is_empty() {
             let message = if app.catalog.hosts().is_empty() {
                 format!("{}\n\n{}", title_with_version(), text::EMPTY_CATALOG)
@@ -224,7 +273,7 @@ fn dashboard(app: &mut HostConApp, root: &mut egui::Ui, actions: &mut Vec<Action
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                     for host in hosts {
-                        card(ui, &app.catalog, host, actions);
+                        card(ui, &app.catalog, host, app.reach(host.id), actions);
                     }
                 });
             });
@@ -290,19 +339,31 @@ fn side_list(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
             folder_actions.push(Action::ShowProfiles);
         }
     });
-    let import = ui.add_enabled(!app.importing(), egui::Button::new(text::IMPORT));
-    if import
-        .on_disabled_hover_text(text::IMPORT_READING)
-        .clicked()
-    {
-        folder_actions.push(Action::Import);
-    }
+    ui.horizontal(|ui| {
+        let import = ui.add_enabled(!app.importing(), egui::Button::new(text::IMPORT));
+        if import
+            .on_disabled_hover_text(text::IMPORT_READING)
+            .clicked()
+        {
+            folder_actions.push(Action::Import);
+        }
+        if ui.button(text::SETTINGS).clicked() {
+            folder_actions.push(Action::ShowSettings);
+        }
+    });
     actions.extend(folder_actions);
 }
 
-/// One connection: protocol, name, address. Double click connects, right click opens the menu.
-fn card(ui: &mut egui::Ui, catalog: &Catalog, host: &Host, actions: &mut Vec<Action>) {
-    let (rect, response) = ui.allocate_exact_size(CARD_SIZE, Sense::click());
+/// One connection: protocol, name, address, and how it answered the last check (a dot at the
+/// bottom right). Double click connects, right click opens the menu.
+fn card(
+    ui: &mut egui::Ui,
+    catalog: &Catalog,
+    host: &Host,
+    reach: Option<Reach>,
+    actions: &mut Vec<Action>,
+) {
+    let (rect, mut response) = ui.allocate_exact_size(CARD_SIZE, Sense::click());
     let visuals = ui.visuals();
     let fill = if response.hovered() {
         visuals.widgets.hovered.weak_bg_fill
@@ -324,6 +385,18 @@ fn card(ui: &mut egui::Ui, catalog: &Catalog, host: &Host, actions: &mut Vec<Act
             3.5,
             Color32::from_rgb(0xe0, 0xa8, 0x2e),
         );
+    }
+    if let Some(reach) = reach {
+        let center = rect.right_bottom() + vec2(-12.0, -12.0);
+        match reach {
+            Reach::Up => ui.painter().circle_filled(center, 4.0, REACH_UP),
+            Reach::Down => ui.painter().circle_stroke(
+                center,
+                3.5,
+                egui::Stroke::new(1.2, ui.visuals().weak_text_color()),
+            ),
+        };
+        response = response.on_hover_text(text::reach(reach, host.effective_port()));
     }
 
     let mut content = ui.new_child(
@@ -455,6 +528,10 @@ fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
                 ui.label(text::confirm_delete_folder(name, inside.len() - 1, hosts));
                 Some(text::DELETE)
             }
+            Dialog::Settings(form) => {
+                settings_form(ui, form);
+                Some(text::SAVE)
+            }
             Dialog::Import(plan) => {
                 import_preview(ui, plan);
                 // Nothing that HostCon can open: only the reasons are left to read.
@@ -480,6 +557,43 @@ fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
     });
     if modal.should_close() && actions.is_empty() {
         actions.push(Action::CancelDialog);
+    }
+}
+
+/// The few settings, and the list of shortcuts.
+fn settings_form(ui: &mut egui::Ui, form: &mut SettingsForm) {
+    ui.heading(text::SETTINGS);
+    ui.add_space(6.0);
+    ui.checkbox(&mut form.reachability, text::SETTING_REACHABILITY);
+    ui.weak(text::SETTING_REACHABILITY_HINT);
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        let label = ui.label(text::SETTING_THEME);
+        egui::ComboBox::from_id_salt("theme")
+            .selected_text(text::theme(form.theme))
+            .show_ui(ui, |ui| {
+                for theme in [Theme::System, Theme::Dark, Theme::Light] {
+                    ui.selectable_value(&mut form.theme, theme, text::theme(theme));
+                }
+            })
+            .response
+            .labelled_by(label.id);
+    });
+    ui.add_space(10.0);
+    ui.strong(text::SHORTCUTS);
+    egui::Grid::new("shortcuts")
+        .num_columns(2)
+        .spacing(vec2(12.0, 4.0))
+        .show(ui, |ui| {
+            for (keys, what) in text::SHORTCUT_LIST {
+                ui.monospace(keys);
+                ui.label(what);
+                ui.end_row();
+            }
+        });
+    ui.weak(text::SHORTCUTS_NOTE);
+    if let Some(error) = &form.error {
+        ui.colored_label(ui.visuals().error_fg_color, error);
     }
 }
 

@@ -131,7 +131,7 @@ Regole di fondo:
 - **Connessione al volo**: nella ricerca si scrive `rdp 10.0.0.5` o `ssh root@host` senza salvare nulla.
 - Tasto destro: Connetti, Apri in finestra esterna, Modifica, Duplica, Sposta, Elimina.
 - La barra laterale si richiude; con una sessione a schermo intero resta solo una linguetta in alto.
-- Pallino pieno/vuoto: host raggiungibile o no (controllo della porta, leggero e disattivabile).
+- Pallino pieno/vuoto: host raggiungibile o no (controllo della porta, leggero e disattivabile). Scelte nel dettaglio in ADR-0006.
 
 ## 10. Rischi
 

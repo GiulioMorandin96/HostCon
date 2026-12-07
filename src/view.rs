@@ -1,7 +1,7 @@
 //! What the Dashboard shows: which hosts are visible for a filter and a search text.
 //! Pure functions over the catalog: no UI code here, so they are unit-tested.
 
-use crate::model::{Catalog, Host, Id};
+use crate::model::{Catalog, Host, Id, Protocol};
 
 /// The group of hosts selected in the side list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +44,55 @@ pub fn visible_hosts<'a>(catalog: &'a Catalog, filter: Filter, query: &str) -> V
     };
     hosts.sort_by_key(|h| h.name.to_lowercase());
     hosts
+}
+
+/// A connection typed in the search box, to open without saving it: `rdp 10.0.0.5`,
+/// `rdp srv:3390`, `ssh root@host`, `ssh host:2222`, `ssh [fe80::1]:22`. `None` when the text
+/// is an ordinary search. The host has no id yet and no profile.
+pub fn quick_connect(query: &str) -> Option<Host> {
+    let mut words = query.split_whitespace();
+    let (Some(kind), Some(target), None) = (words.next(), words.next(), words.next()) else {
+        return None;
+    };
+    let protocol = match kind.to_lowercase().as_str() {
+        "rdp" => Protocol::Rdp,
+        "ssh" => Protocol::Ssh,
+        _ => return None,
+    };
+    let (user, rest) = match target.rsplit_once('@') {
+        Some((user, rest)) if protocol == Protocol::Ssh && !user.is_empty() => (Some(user), rest),
+        Some(_) => return None,
+        None => (None, target),
+    };
+    let (address, port) = address_and_port(rest)?;
+    // Nothing that `ssh` or `mstsc` could take for an option.
+    if address.is_empty() || address.starts_with('-') {
+        return None;
+    }
+    let mut host = Host::new(
+        format!("{} {target}", kind.to_lowercase()),
+        address,
+        protocol,
+    );
+    host.port = port.filter(|p| *p != protocol.default_port());
+    host.ssh.user = user.map(str::to_owned);
+    Some(host)
+}
+
+/// `host`, `host:port`, `[v6]`, `[v6]:port`, or a bare IPv6 address. `None` for a bad port.
+fn address_and_port(text: &str) -> Option<(String, Option<u16>)> {
+    let port = |p: &str| p.parse::<u16>().ok().filter(|p| *p != 0);
+    if let Some(rest) = text.strip_prefix('[') {
+        let (address, after) = rest.split_once(']')?;
+        return match after {
+            "" => Some((address.to_owned(), None)),
+            _ => Some((address.to_owned(), Some(port(after.strip_prefix(':')?)?))),
+        };
+    }
+    match text.split_once(':') {
+        Some((address, p)) if !p.contains(':') => Some((address.to_owned(), Some(port(p)?))),
+        _ => Some((text.to_owned(), None)),
+    }
 }
 
 /// "Clienti › Rossi" for a folder; empty for the top level or an unknown folder.
@@ -133,6 +182,43 @@ mod tests {
             ["srv-dc01"]
         );
         assert!(visible_hosts(&catalog, Filter::All, "srv nas").is_empty());
+    }
+
+    #[test]
+    fn quick_connections_are_read_from_the_search_text() {
+        let host = quick_connect("ssh root@web.lab.test:2222").unwrap();
+        assert_eq!(
+            (host.protocol, host.address.as_str(), host.port),
+            (Protocol::Ssh, "web.lab.test", Some(2222))
+        );
+        assert_eq!(host.ssh.user.as_deref(), Some("root"));
+        assert_eq!(host.name, "ssh root@web.lab.test:2222");
+
+        let host = quick_connect("  RDP   10.0.0.5:3389 ").unwrap();
+        assert_eq!(
+            (host.protocol, host.address.as_str(), host.port),
+            (Protocol::Rdp, "10.0.0.5", None)
+        );
+        assert_eq!(
+            quick_connect("ssh [fe80::1]:22").unwrap().address,
+            "fe80::1"
+        );
+        assert_eq!(quick_connect("ssh fe80::1").unwrap().address, "fe80::1");
+
+        // Ordinary searches, and texts that cannot be a connection.
+        for text in [
+            "srv-dc01",
+            "rdp",
+            "ssh web 22",
+            "vnc 10.0.0.5",
+            "rdp user@host",
+            "ssh host:99999",
+            "ssh host:abc",
+            "ssh -oProxyCommand=x",
+            "ssh @host",
+        ] {
+            assert!(quick_connect(text).is_none(), "{text}");
+        }
     }
 
     #[test]
