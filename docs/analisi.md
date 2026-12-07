@@ -40,7 +40,7 @@ mRemoteNG è scritto in C# / WinForms. Per RDP incorpora il controllo ActiveX di
 |---|---|---|---|---|---|
 | Avvio e memoria | ottimi | buoni, ma runtime .NET (o exe grande se incluso) | mediocre: un processo browser per la finestra | ottimi | buoni |
 | Distribuzione | un `.exe`, niente da installare | serve .NET oppure exe di decine di MB | exe piccolo, ma serve WebView2 | un `.exe` | un `.exe` |
-| RDP incorporato | a mano, via COM **[DA VERIFICARE]** | **il più facile** (è la strada di mRemoteNG) | a mano, come Rust | a mano, ma è casa sua | scomodo |
+| RDP incorporato | a mano, via COM (confermato, vedi `spike-rdp-incorporato.md`) | **il più facile** (è la strada di mRemoteNG) | a mano, come Rust | a mano, ma è casa sua | scomodo |
 | Terminale SSH | librerie mature (`alacritty_terminal`) | poche scelte buone | ottimo (`xterm.js`) | da scrivere | poche scelte |
 | Sicurezza della memoria | sì | sì | sì | no | sì |
 | Continuità con RUP | **stessa toolchain, stesse regole** (`fmt`, `clippy`, `cargo deny`) | no | in parte | no | no |
@@ -57,7 +57,7 @@ Il prezzo va detto chiaro: **C# renderebbe più semplice l'unica parte difficile
 | Velocità di sviluppo | **alta** | media (linguaggio suo) | media | alta | bassa |
 | Albero, schede, ricerca, moduli | pronti | pronti | in parte | pronti | tutto a mano |
 | Licenza | MIT / Apache-2.0 | GPL, oppure gratuita con vincoli, oppure a pagamento | MIT | MIT / Apache-2.0 | — |
-| Ospitare una finestra nativa (RDP) dentro | sì, finestra figlia sopra l'area della scheda **[DA VERIFICARE]** | sì | sì | sì, più delicato | naturale |
+| Ospitare una finestra nativa (RDP) dentro | sì, finestra figlia sopra l'area della scheda (confermato) | sì | sì | sì, più delicato | naturale |
 
 **Scelta: `eframe` (egui).** Licenza pulita, si costruisce in fretta, ridisegna solo quando succede qualcosa (a riposo non consuma). L'aspetto «da app nativa» non è il suo forte, ma per un'interfaccia volutamente minimale è un limite accettabile; lo stile si definisce una volta in un modulo `theme`.
 
@@ -66,7 +66,7 @@ Versioni viste oggi su crates.io: `eframe 0.38`, `windows 0.101`, `alacritty_ter
 ## 5. RDP: tre strade, usate in quest'ordine
 
 1. **`mstsc.exe` esterno** — HostCon scrive un file `.rdp` temporaneo e lancia il client di Windows; le credenziali passano dall'archivio credenziali di Windows (voce `TERMSRV/<host>`). Si fa in pochi giorni, funziona con tutto (NLA, gateway, più schermi, appunti, dischi). Difetto: la sessione è una finestra a parte, non una scheda. **È la prima connessione funzionante e resta per sempre come «Apri in finestra esterna».**
-2. **Controllo ActiveX di Microsoft dentro la scheda** (`MsTscAx`, lo stesso motore di `mstsc`) — è quello che fa mRemoteNG. In Rust va ospitato via COM con il crate `windows`; la via più corta è la classe finestra `AtlAxWin` di `atl.dll`, che fa da contenitore. **[DA VERIFICARE con uno spike]**: creazione del controllo, password, ridimensionamento, tastiera (Alt+Tab, Ctrl+Alt+Canc), riconnessione, convivenza con la finestra di egui.
+2. **Controllo ActiveX di Microsoft dentro la scheda** (`MsTscAx`, lo stesso motore di `mstsc`) — è quello che fa mRemoteNG. In Rust va ospitato via COM con il crate `windows`; la via più corta è la classe finestra `AtlAxWin` di `atl.dll`, che fa da contenitore. **Confermato dallo spike del 2026-12-07** (`docs/spike-rdp-incorporato.md`): creazione del controllo, eventi, ridimensionamento, sessione vera con immagine e tastiera, convivenza con la finestra di egui. Restano per la issue #8 la riconnessione e il ridimensionamento vero della sessione.
 3. **IronRDP** (client RDP in Rust puro, di Devolutions, MIT/Apache-2.0) — nessuna dipendenza da ActiveX e disegno dentro la nostra finestra, ma meno completo del motore Microsoft. **Non adesso**: alternativa da valutare solo se la strada 2 si rivela fragile.
 
 ## 6. SSH: il terminale dentro la scheda
