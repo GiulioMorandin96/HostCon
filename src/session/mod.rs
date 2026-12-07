@@ -160,7 +160,8 @@ fn run_mstsc(job: RdpJob, file: &Path) -> Vec<Notice> {
     let mut written = false;
     let mut user = None;
     if let Some(login) = job.login {
-        match secrets::store_rdp_login(&address, &login.user, &login.password) {
+        let replace_saved = job.host.rdp.replace_saved;
+        match secrets::store_rdp_login(&address, &login.user, &login.password, replace_saved) {
             Ok(RdpLogin::Written) => written = true,
             // Saved for the same user: mstsc signs in as the profile would, nothing to say.
             Ok(RdpLogin::AlreadySaved { same_user: true }) => {}

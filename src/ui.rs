@@ -478,6 +478,8 @@ fn host_form(ui: &mut egui::Ui, catalog: &Catalog, profiles: &[Profile], form: &
                             egui::Checkbox::new(&mut form.rdp.all_screens, text::RDP_ALL_SCREENS),
                         );
                         ui.checkbox(&mut form.rdp.clipboard, text::RDP_CLIPBOARD);
+                        ui.checkbox(&mut form.rdp.replace_saved, text::RDP_REPLACE_SAVED)
+                            .on_hover_text(text::RDP_REPLACE_SAVED_HINT);
                     });
                     ui.end_row();
 

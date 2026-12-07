@@ -388,10 +388,15 @@ pub fn store_rdp_login(
     address: &str,
     user: &str,
     password: &str,
+    replace_saved: bool,
 ) -> Result<RdpLogin, SecretsError> {
     let target = rdp_target(address);
     for kind in [CRED_TYPE_DOMAIN_PASSWORD, CRED_TYPE_GENERIC] {
         match read_entry(&target, kind) {
+            // The user chose, for this host, that the profile wins: the saved entry goes.
+            Ok(entry) if entry.comment.as_deref() != Some(RDP_COMMENT) && replace_saved => {
+                delete_credential(&target, kind)?;
+            }
             Ok(entry) if entry.comment.as_deref() != Some(RDP_COMMENT) => {
                 let same_user = entry.user.is_some_and(|saved| same_user(&saved, user));
                 return Ok(RdpLogin::AlreadySaved { same_user });
@@ -510,13 +515,13 @@ mod tests {
     /// `cargo test -- --ignored`.
     #[test]
     #[ignore = "writes to the real Windows credential store"]
-    fn rdp_login_is_written_removed_and_never_replaces_a_foreign_entry() {
+    fn rdp_login_is_written_removed_and_replaces_a_saved_entry_only_when_asked() {
         let host = "__hostcon_test__.invalid";
         let target = rdp_target(host);
         let _ = delete_credential(&target, CRED_TYPE_DOMAIN_PASSWORD);
 
         assert_eq!(
-            store_rdp_login(host, "prova", "pw").unwrap(),
+            store_rdp_login(host, "prova", "pw", false).unwrap(),
             RdpLogin::Written
         );
         assert_eq!(
@@ -528,7 +533,7 @@ mod tests {
         );
         // Written again by HostCon: still ours, overwritten.
         assert_eq!(
-            store_rdp_login(host, "prova", "pw2").unwrap(),
+            store_rdp_login(host, "prova", "pw2", false).unwrap(),
             RdpLogin::Written
         );
         forget_rdp_login(host).unwrap();
@@ -548,11 +553,11 @@ mod tests {
         })
         .unwrap();
         assert_eq!(
-            store_rdp_login(host, "prova", "pw").unwrap(),
+            store_rdp_login(host, "prova", "pw", false).unwrap(),
             RdpLogin::AlreadySaved { same_user: false }
         );
         assert_eq!(
-            store_rdp_login(host, "ALTRO", "pw").unwrap(),
+            store_rdp_login(host, "ALTRO", "pw", false).unwrap(),
             RdpLogin::AlreadySaved { same_user: true }
         );
         forget_rdp_login(host).unwrap();
@@ -562,7 +567,23 @@ mod tests {
                 .comment,
             None
         );
-        delete_credential(&target, CRED_TYPE_DOMAIN_PASSWORD).unwrap();
+
+        // With the host option on, the saved entry goes and HostCon's own one takes its place,
+        // then is removed like any other.
+        assert_eq!(
+            store_rdp_login(host, "prova", "pw", true).unwrap(),
+            RdpLogin::Written
+        );
+        let entry = read_entry(&target, CRED_TYPE_DOMAIN_PASSWORD).unwrap();
+        assert_eq!(
+            (entry.comment.as_deref(), entry.user.as_deref()),
+            (Some(RDP_COMMENT), Some("prova"))
+        );
+        forget_rdp_login(host).unwrap();
+        assert_eq!(
+            read_entry(&target, CRED_TYPE_DOMAIN_PASSWORD),
+            Err(SecretsError::NotFound)
+        );
     }
 
     /// Talks to the real credential store of the current user: run by hand with

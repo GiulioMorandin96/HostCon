@@ -82,6 +82,10 @@ pub struct RdpOptions {
     /// Remote Desktop Gateway, e.g. `gw.example.com`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gateway: Option<String>,
+    /// When the host has a profile, remove credentials that Windows already keeps for it
+    /// (e.g. saved by `mstsc`) so that the profile is used. Off unless the user chooses it.
+    #[serde(skip_serializing_if = "is_false")]
+    pub replace_saved: bool,
 }
 
 impl Default for RdpOptions {
@@ -91,6 +95,7 @@ impl Default for RdpOptions {
             all_screens: false,
             clipboard: true,
             gateway: None,
+            replace_saved: false,
         }
     }
 }
