@@ -73,6 +73,49 @@ pub struct Folder {
     /// Name of the credential profile inherited by the hosts below.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential: Option<String>,
+    /// Small picture shown before the name; `None` for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<FolderIcon>,
+    /// The icon in colour (Windows' own emoji) instead of black and white.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub icon_color: bool,
+}
+
+/// The pictures a folder can wear, to tell folders apart at a glance. A short fixed list:
+/// the file stores the word, the interface decides how to draw it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FolderIcon {
+    Windows,
+    Linux,
+    Ssh,
+    Server,
+    Network,
+    Web,
+    Cloud,
+    Database,
+    Security,
+    Office,
+    Home,
+    Star,
+}
+
+impl FolderIcon {
+    /// Every icon, in the order the folder dialog lists them.
+    pub const ALL: [FolderIcon; 12] = [
+        FolderIcon::Windows,
+        FolderIcon::Linux,
+        FolderIcon::Ssh,
+        FolderIcon::Server,
+        FolderIcon::Network,
+        FolderIcon::Web,
+        FolderIcon::Cloud,
+        FolderIcon::Database,
+        FolderIcon::Security,
+        FolderIcon::Office,
+        FolderIcon::Home,
+        FolderIcon::Star,
+    ];
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -420,6 +463,8 @@ impl Catalog {
             name,
             parent,
             credential: None,
+            icon: None,
+            icon_color: false,
         });
         Ok(id)
     }
@@ -472,6 +517,19 @@ impl Catalog {
         credential: Option<String>,
     ) -> Result<(), ModelError> {
         self.folder_mut(id)?.credential = credential.filter(|c| !c.trim().is_empty());
+        Ok(())
+    }
+
+    /// `color` is kept only with an icon.
+    pub fn set_folder_icon(
+        &mut self,
+        id: Id,
+        icon: Option<FolderIcon>,
+        color: bool,
+    ) -> Result<(), ModelError> {
+        let folder = self.folder_mut(id)?;
+        folder.icon = icon;
+        folder.icon_color = color && icon.is_some();
         Ok(())
     }
 

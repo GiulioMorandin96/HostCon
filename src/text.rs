@@ -1,7 +1,7 @@
 //! Every text shown to the user, in Italian, in one place.
 //! No logic besides small formatting helpers.
 
-use crate::model::{ModelError, Protocol};
+use crate::model::{FolderIcon, ModelError, Protocol};
 use crate::secrets::SecretsError;
 use crate::session::SessionError;
 use crate::session::ssh_command::BadValue;
@@ -40,6 +40,10 @@ pub const FIELD_FOLDER: &str = "Cartella";
 pub const ADVANCED: &str = "Avanzate";
 pub const FIELD_PORT: &str = "Porta";
 pub const FIELD_CREDENTIAL: &str = "Profilo credenziali";
+pub const FIELD_ICON: &str = "Icona";
+pub const NO_ICON: &str = "Nessuna";
+pub const ICON_MONO: &str = "Bianco e nero";
+pub const ICON_COLOR: &str = "A colori";
 pub const FIELD_NOTES: &str = "Note";
 pub const FIELD_FAVORITE: &str = "Tra i preferiti";
 pub const ADDRESS_HINT: &str = "nome o indirizzo IP";
@@ -211,6 +215,24 @@ pub fn protocol(protocol: Protocol) -> &'static str {
         Protocol::Web => "Web",
         Protocol::Telnet => "Telnet",
         Protocol::Vnc => "VNC",
+    }
+}
+
+/// What a folder icon stands for: its tooltip in the folder dialog.
+pub fn folder_icon(icon: FolderIcon) -> &'static str {
+    match icon {
+        FolderIcon::Windows => "Windows",
+        FolderIcon::Linux => "Linux",
+        FolderIcon::Ssh => "SSH",
+        FolderIcon::Server => "Server",
+        FolderIcon::Network => "Rete",
+        FolderIcon::Web => "Web",
+        FolderIcon::Cloud => "Cloud",
+        FolderIcon::Database => "Database",
+        FolderIcon::Security => "Sicurezza",
+        FolderIcon::Office => "Ufficio / cliente",
+        FolderIcon::Home => "Casa",
+        FolderIcon::Star => "Importante",
     }
 }
 

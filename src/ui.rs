@@ -12,7 +12,7 @@ use crate::app::{
     SettingsForm, title_with_version,
 };
 use crate::import::{Plan, Source};
-use crate::model::{Catalog, Host, Id, Protocol};
+use crate::model::{Catalog, FolderIcon, Host, Id, Protocol};
 use crate::reachability::Reach;
 use crate::secrets::Profile;
 use crate::settings::{Accent, Theme};
@@ -403,7 +403,7 @@ fn dashboard(app: &mut HostConApp, root: &mut egui::Ui, actions: &mut Vec<Action
 
 fn side_list(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
     let searching = !app.search.trim().is_empty();
-    let mut group = |ui: &mut egui::Ui, filter: Filter, label: String| {
+    let mut group = |ui: &mut egui::Ui, filter: Filter, label: egui::WidgetText| {
         let selected = !searching && app.filter == filter;
         let response = ui.selectable_label(selected, label);
         if response.clicked() {
@@ -414,12 +414,12 @@ fn side_list(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
 
     ui.add_space(4.0);
     let all = app.catalog.hosts().len();
-    group(ui, Filter::All, format!("{} ({all})", text::ALL));
+    group(ui, Filter::All, format!("{} ({all})", text::ALL).into());
     let favorites = app.catalog.favorites().count();
     group(
         ui,
         Filter::Favorites,
-        format!("{} ({favorites})", text::FAVORITES),
+        format!("{} ({favorites})", text::FAVORITES).into(),
     );
 
     ui.add_space(8.0);
@@ -434,7 +434,8 @@ fn side_list(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
                 };
                 ui.horizontal(|ui| {
                     ui.add_space(12.0 * depth as f32);
-                    let response = group(ui, Filter::Folder(id), folder.name.clone());
+                    let label = icon_text(ui, folder.icon, folder.icon_color, &folder.name, None);
+                    let response = group(ui, Filter::Folder(id), label);
                     response.context_menu(|ui| {
                         if ui.button(text::NEW_SUBFOLDER).clicked() {
                             folder_actions.push(Action::NewFolder(Some(id)));
@@ -579,31 +580,35 @@ fn card(
 }
 
 fn host_menu(ui: &mut egui::Ui, catalog: &Catalog, host: &Host, actions: &mut Vec<Action>) {
-    let mut pick = |ui: &mut egui::Ui, label: &str, action: Action| {
+    let mut pick = |ui: &mut egui::Ui, label: egui::WidgetText, action: Action| {
         if ui.button(label).clicked() {
             actions.push(action);
             ui.close();
         }
     };
-    pick(ui, text::CONNECT, Action::OpenHost(host.id));
-    pick(ui, text::OPEN_EXTERNAL, Action::OpenExternal(host.id));
-    pick(ui, text::EDIT, Action::EditHost(host.id));
-    pick(ui, text::DUPLICATE, Action::DuplicateHost(host.id));
+    pick(ui, text::CONNECT.into(), Action::OpenHost(host.id));
+    pick(
+        ui,
+        text::OPEN_EXTERNAL.into(),
+        Action::OpenExternal(host.id),
+    );
+    pick(ui, text::EDIT.into(), Action::EditHost(host.id));
+    pick(ui, text::DUPLICATE.into(), Action::DuplicateHost(host.id));
     let favorite = if host.favorite {
         text::REMOVE_FAVORITE
     } else {
         text::ADD_FAVORITE
     };
-    pick(ui, favorite, Action::ToggleFavorite(host.id));
+    pick(ui, favorite.into(), Action::ToggleFavorite(host.id));
     ui.menu_button(text::MOVE_TO, |ui| {
-        for (folder, label) in folder_choices(catalog) {
+        for (folder, label) in folder_choices(ui, catalog) {
             if folder != host.folder {
-                pick(ui, &label, Action::MoveHost(host.id, folder));
+                pick(ui, label, Action::MoveHost(host.id, folder));
             }
         }
     });
     ui.separator();
-    pick(ui, text::DELETE, Action::AskDeleteHost(host.id));
+    pick(ui, text::DELETE.into(), Action::AskDeleteHost(host.id));
 }
 
 fn protocol_color(protocol: Protocol) -> Color32 {
@@ -616,11 +621,80 @@ fn protocol_color(protocol: Protocol) -> Color32 {
     }
 }
 
-/// "(no folder)" followed by every folder as its full path.
-fn folder_choices(catalog: &Catalog) -> Vec<(Option<Id>, String)> {
-    let mut choices = vec![(None, text::NO_FOLDER.to_owned())];
+/// How a folder icon is drawn: emoji from the Windows fonts, the Windows logo from the font
+/// bundled with egui (it is not an emoji).
+fn folder_glyph(icon: FolderIcon) -> char {
+    match icon {
+        FolderIcon::Windows => egui::special_emojis::OS_WINDOWS,
+        FolderIcon::Linux => egui::special_emojis::OS_LINUX,
+        FolderIcon::Ssh => '🔑',
+        FolderIcon::Server => '🖥',
+        FolderIcon::Network => '📡',
+        FolderIcon::Web => '🌐',
+        FolderIcon::Cloud => '☁',
+        FolderIcon::Database => '🗄',
+        FolderIcon::Security => '🛡',
+        FolderIcon::Office => '🏢',
+        FolderIcon::Home => '🏠',
+        FolderIcon::Star => '⭐',
+    }
+}
+
+/// The blue of the Windows logo, for the logo among colour icons (it is not an emoji).
+const WINDOWS_BLUE: Color32 = Color32::from_rgb(0x00, 0x78, 0xd4);
+
+/// A folder icon followed by `name` (empty for the icon alone), in a button's font. In black
+/// and white the icon takes the colour of the text; in colour the emoji keep their own colours
+/// (`emoji` loads them) and the Windows logo turns blue. `glyph_size` defaults to the text size.
+fn icon_text(
+    ui: &egui::Ui,
+    icon: Option<FolderIcon>,
+    color: bool,
+    name: &str,
+    glyph_size: Option<f32>,
+) -> egui::WidgetText {
+    let Some(icon) = icon else {
+        return name.into();
+    };
+    let body = egui::TextStyle::Button.resolve(ui.style());
+    let family = if color && icon != FolderIcon::Windows {
+        crate::emoji::family()
+    } else {
+        body.family.clone()
+    };
+    let tint = if color && icon == FolderIcon::Windows {
+        WINDOWS_BLUE
+    } else {
+        Color32::PLACEHOLDER
+    };
+    let format = |font_id, color| egui::TextFormat {
+        font_id,
+        color,
+        valign: Align::Center,
+        ..Default::default()
+    };
+    let mut job = egui::text::LayoutJob::default();
+    let glyph_font = egui::FontId::new(glyph_size.unwrap_or(body.size), family);
+    job.append(
+        &folder_glyph(icon).to_string(),
+        0.0,
+        format(glyph_font, tint),
+    );
+    if !name.is_empty() {
+        job.append(&format!(" {name}"), 0.0, format(body, Color32::PLACEHOLDER));
+    }
+    job.into()
+}
+
+/// "(no folder)" followed by every folder as its full path, after the icon of the folder.
+fn folder_choices(ui: &egui::Ui, catalog: &Catalog) -> Vec<(Option<Id>, egui::WidgetText)> {
+    let mut choices = vec![(None, text::NO_FOLDER.into())];
     for (id, _) in view::folder_tree(catalog) {
-        choices.push((Some(id), view::folder_path(catalog, Some(id))));
+        let path = view::folder_path(catalog, Some(id));
+        let (icon, color) = catalog
+            .folder(id)
+            .map_or((None, false), |f| (f.icon, f.icon_color));
+        choices.push((Some(id), icon_text(ui, icon, color, &path, None)));
     }
     choices
 }
@@ -954,7 +1028,7 @@ fn host_form(ui: &mut egui::Ui, catalog: &Catalog, profiles: &[Profile], form: &
             ui.end_row();
 
             let label = ui.label(text::FIELD_FOLDER);
-            let choices = folder_choices(catalog);
+            let choices = folder_choices(ui, catalog);
             let current = choices
                 .iter()
                 .find(|(id, _)| *id == form.folder)
@@ -1108,6 +1182,34 @@ fn folder_form(ui: &mut egui::Ui, profiles: &[Profile], form: &mut FolderForm) {
                 &mut form.credential,
                 text::NO_CREDENTIAL,
             );
+            ui.end_row();
+
+            ui.label(text::FIELD_ICON);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                if ui
+                    .selectable_label(form.icon.is_none(), text::NO_ICON)
+                    .clicked()
+                {
+                    form.icon = None;
+                }
+                for icon in FolderIcon::ALL {
+                    let glyph = icon_text(ui, Some(icon), form.icon_color, "", Some(16.0));
+                    let response = ui
+                        .selectable_label(form.icon == Some(icon), glyph)
+                        .on_hover_text(text::folder_icon(icon));
+                    if response.clicked() {
+                        form.icon = Some(icon);
+                    }
+                }
+            });
+            ui.end_row();
+
+            ui.label("");
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut form.icon_color, false, text::ICON_MONO);
+                ui.selectable_value(&mut form.icon_color, true, text::ICON_COLOR);
+            });
             ui.end_row();
         });
     form_error(ui, form.error.as_deref());

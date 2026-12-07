@@ -10,6 +10,14 @@ publish = false
 # glow (OpenGL) instead of the default wgpu renderer: far less memory at rest. `clipboard`:
 # copy and paste through the Windows clipboard, not only inside the app.
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
+# The same egui that eframe brings, only to turn on its bundled monochrome emoji fonts (Noto
+# Emoji, OFL; emoji-icon-font, MIT): the folder icons. About 0.7 MB in the exe, no new crate;
+# Windows' own emoji font would need fontdb and ~10 MB in memory.
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
+# The same epaint, only to draw colour glyphs (COLR): the colour folder icons, from Windows'
+# Segoe UI Emoji read on demand (see `emoji`). Adds glifo (Apache-2.0/MIT) under vello_cpu,
+# about 0.25 MB in the exe.
+epaint = { version = "0.38", default-features = false, features = ["color_fonts"] }
 # The terminal in a tab: ConPTY, escape sequences, screen grid, scrollback and selection.
 alacritty_terminal = "0.26"
 # Waits on the terminal's pipes without busy polling (already used by alacritty_terminal).

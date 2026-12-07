@@ -5,7 +5,7 @@ use eframe::egui::{self, Key, Modifiers, Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use hostcon::app::{Dialog, HostConApp, MessageKind};
-use hostcon::model::{Catalog, Host, Protocol};
+use hostcon::model::{Catalog, FolderIcon, Host, Protocol};
 use hostcon::reachability::Reach;
 use hostcon::session::{Job, Recorder};
 use hostcon::settings::{Accent, Settings};
@@ -145,6 +145,45 @@ fn a_folder_is_created_and_filters_the_cards() {
             .query_by_role_and_label(Role::Button, "web-01")
             .is_none()
     );
+}
+
+#[test]
+fn a_folder_gets_an_icon_shown_before_its_name() {
+    let mut harness = harness(sample());
+    harness.get_by_label(text::NEW_FOLDER).click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::TextInput, text::FIELD_NAME)
+        .type_text("Server Linux");
+    harness.run();
+    harness.get_by_label("🐧").click();
+    harness.run();
+    // In colour the icons come from Windows' own emoji font.
+    harness.get_by_label(text::ICON_COLOR).click();
+    harness.run();
+    harness.get_by_label(text::SAVE).click();
+    harness.run();
+    let folder = harness.state().catalog.folders().last().cloned().unwrap();
+    assert_eq!(folder.icon, Some(FolderIcon::Linux));
+    assert!(folder.icon_color);
+    harness.get_by_role_and_label(Role::Button, "🐧 Server Linux");
+
+    // Back to no icon.
+    harness
+        .get_by_role_and_label(Role::Button, "🐧 Server Linux")
+        .click_secondary();
+    harness.run();
+    harness.get_by_label(text::EDIT).click();
+    harness.run();
+    harness.get_by_label(text::NO_ICON).click();
+    harness.run();
+    harness.get_by_label(text::SAVE).click();
+    harness.run();
+    assert_eq!(
+        harness.state().catalog.folder(folder.id).unwrap().icon,
+        None
+    );
+    harness.get_by_role_and_label(Role::Button, "Server Linux");
 }
 
 #[test]
