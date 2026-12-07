@@ -206,6 +206,7 @@ pub fn protocol(protocol: Protocol) -> &'static str {
         Protocol::Rdp => "RDP",
         Protocol::Ssh => "SSH",
         Protocol::Web => "Web",
+        Protocol::Telnet => "Telnet",
     }
 }
 
@@ -367,6 +368,7 @@ pub fn session_failed(host: &str, error: &SessionError) -> String {
         SessionError::File(error) => format!("impossibile scrivere il file temporaneo ({error})."),
         SessionError::Start(error) => format!("impossibile avviare Desktop remoto ({error})."),
         SessionError::SshMissing => "il client SSH di Windows non è installato. Si aggiunge da Impostazioni › Sistema › Funzionalità facoltative › «Client OpenSSH».".to_owned(),
+        SessionError::TelnetMissing => "il client Telnet di Windows non è installato. Si attiva da Pannello di controllo › Programmi › «Attiva o disattiva funzionalità di Windows» › «Client Telnet».".to_owned(),
         SessionError::BadValue(BadValue::Address) => {
             "l'indirizzo non può cominciare con «-» né contenere spazi.".to_owned()
         }

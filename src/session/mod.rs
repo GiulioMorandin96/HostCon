@@ -1,8 +1,8 @@
-//! Opening sessions: RDP inside the main window (`rdp_embedded`) or in `mstsc`, SSH in a
-//! terminal in a tab (`terminal`) or in Windows Terminal (or a console when it is missing).
-//! The external windows stay as the fallback. Web pages always open in the system browser. The work runs on a thread: the interface never
-//! waits for disk, the credential store or the programs started. What the user must know
-//! comes back as `Notice`s.
+//! Opening sessions: RDP inside the main window (`rdp_embedded`) or in `mstsc`, SSH and
+//! Telnet in a terminal in a tab (`terminal`) or in Windows Terminal (or a console when it is
+//! missing). The external windows stay as the fallback. Web pages always open in the system
+//! browser. The work runs on a thread: the interface never waits for disk, the credential
+//! store or the programs started. What the user must know comes back as `Notice`s.
 
 pub mod embedded;
 pub mod palette;
@@ -20,7 +20,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use crate::askpass;
-use crate::model::Host;
+use crate::model::{Host, Protocol};
 use crate::secrets::{self, RdpLogin, SecretsError};
 use embedded::{EmbeddedSession, Idle, PixelRect};
 use ssh_command::BadValue;
@@ -48,7 +48,8 @@ pub struct RdpJob {
     pub login: Option<Login>,
 }
 
-/// Everything needed to open one SSH connection.
+/// Everything needed to open one terminal connection: SSH, or Telnet (which uses only
+/// `host`: the Windows client takes neither a user nor a password).
 #[derive(Debug)]
 pub struct SshJob {
     pub host: Host,
@@ -87,6 +88,8 @@ pub enum SessionError {
     Start(std::io::Error),
     #[error("OpenSSH client (ssh.exe) is not installed")]
     SshMissing,
+    #[error("Telnet client (telnet.exe) is not installed")]
+    TelnetMissing,
     #[error("{0}")]
     BadValue(#[from] BadValue),
     #[error("cannot start the terminal: {0}")]
@@ -284,14 +287,7 @@ impl Launcher for ExternalLauncher {
     }
 
     fn open_terminal(&mut self, job: SshJob, size: GridSize) -> Result<Terminal, SessionError> {
-        let ssh = ssh_program()?;
-        let saved_password = job.password_profile.is_some();
-        let args = ssh_command::ssh_args(&job.host, job.user.as_deref(), saved_password)?;
-        let job = TerminalJob {
-            program: ssh,
-            args,
-            env: askpass_env(job.password_profile.as_deref()),
-        };
+        let job = terminal_job(&job)?;
         Terminal::start(&job, size, self.waker.clone()).map_err(SessionError::StartTerminal)
     }
 
@@ -359,30 +355,45 @@ fn run_mstsc(job: RdpJob, file: &Path) -> Vec<Notice> {
     notices
 }
 
-/// Starts `ssh.exe` in a new Windows Terminal tab, or in a console of its own. It does not
-/// wait: the terminal lives on its own.
-fn run_ssh(job: SshJob) -> Result<(), SessionError> {
-    let ssh = ssh_program()?;
+/// The program a terminal runs for the host: `ssh.exe`, or `telnet.exe` for Telnet.
+fn terminal_job(job: &SshJob) -> Result<TerminalJob, SessionError> {
+    if job.host.protocol == Protocol::Telnet {
+        return Ok(TerminalJob {
+            program: telnet_program()?,
+            args: ssh_command::telnet_args(&job.host)?,
+            env: Vec::new(),
+        });
+    }
     let saved_password = job.password_profile.is_some();
-    let args = ssh_command::ssh_args(&job.host, job.user.as_deref(), saved_password)?;
+    Ok(TerminalJob {
+        program: ssh_program()?,
+        args: ssh_command::ssh_args(&job.host, job.user.as_deref(), saved_password)?,
+        env: askpass_env(job.password_profile.as_deref()),
+    })
+}
+
+/// Starts `ssh.exe` (or `telnet.exe`) in a new Windows Terminal tab, or in a console of its
+/// own. It does not wait: the terminal lives on its own.
+fn run_ssh(job: SshJob) -> Result<(), SessionError> {
+    let TerminalJob { program, args, env } = terminal_job(&job)?;
     let mut command = match windows_terminal() {
         // Windows Terminal hands this process's environment to the new tab.
         Some(wt) => {
             let mut command = Command::new(wt);
             command.args(ssh_command::windows_terminal_args(
                 &job.host.name,
-                &ssh.to_string_lossy(),
+                &program.to_string_lossy(),
                 &args,
             ));
             command
         }
         None => {
-            let mut command = Command::new(&ssh);
+            let mut command = Command::new(&program);
             command.args(&args).creation_flags(CREATE_NEW_CONSOLE);
             command
         }
     };
-    command.envs(askpass_env(job.password_profile.as_deref()));
+    command.envs(env);
     command
         .spawn()
         .map(drop)
@@ -406,6 +417,16 @@ fn run_browser(url: &str) -> Result<(), SessionError> {
         .and_then(|mut child| child.wait())
         .map(drop)
         .map_err(SessionError::Browser)
+}
+
+/// The Windows Telnet client, an optional feature that is off by default.
+fn telnet_program() -> Result<PathBuf, SessionError> {
+    let telnet = system32().join("telnet.exe");
+    if telnet.exists() {
+        Ok(telnet)
+    } else {
+        Err(SessionError::TelnetMissing)
+    }
 }
 
 /// The system's OpenSSH client.
@@ -506,6 +527,26 @@ mod tests {
         host.web.http = true;
         host.web.path = Some("/admin?a=1&b=2".into());
         run_browser(&host.web_url()).unwrap();
+    }
+
+    #[test]
+    fn telnet_runs_the_system_client_or_says_it_is_missing() {
+        let job = SshJob {
+            host: Host::new("sw", "sw.lab.test", Protocol::Telnet),
+            user: Some("ignored".into()),
+            password_profile: Some("ignored".into()),
+        };
+        match terminal_job(&job) {
+            Ok(terminal) => {
+                assert!(terminal.program.ends_with("System32\\telnet.exe"));
+                assert_eq!(terminal.args, ["sw.lab.test"]);
+                assert!(terminal.env.is_empty());
+            }
+            Err(error) => {
+                assert!(matches!(error, SessionError::TelnetMissing));
+                assert!(!system32().join("telnet.exe").exists());
+            }
+        }
     }
 
     #[test]

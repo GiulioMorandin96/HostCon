@@ -160,6 +160,7 @@ impl Reader {
             "RDP" => Protocol::Rdp,
             "SSH1" | "SSH2" => Protocol::Ssh,
             "HTTP" | "HTTPS" => Protocol::Web,
+            "TELNET" => Protocol::Telnet,
             _ => {
                 self.skip(name, SkipReason::Protocol(kind));
                 return;
@@ -208,11 +209,12 @@ impl Reader {
             Protocol::Ssh => {
                 host.ssh.user = Some(user.clone()).filter(|u| !u.is_empty());
             }
-            Protocol::Web => {}
+            Protocol::Web | Protocol::Telnet => {}
         }
         let (login, user_without_password) = match (user.is_empty(), password) {
-            // A web page signs in through the browser: its credentials are not imported.
-            _ if protocol == Protocol::Web => (None, false),
+            // A web page signs in through the browser, Telnet on the remote side: their
+            // credentials are not imported.
+            _ if !protocol.uses_profile() => (None, false),
             (false, Some(password)) => (Some(Login { user, password }), false),
             // SSH keeps the user on the host; `ssh` asks for the password itself.
             (false, None) => (None, protocol == Protocol::Rdp),
