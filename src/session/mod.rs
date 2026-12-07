@@ -259,10 +259,11 @@ impl Default for ExternalLauncher {
 }
 
 impl ExternalLauncher {
-    /// `.rdp` files go in `dir`; leftovers of an earlier run that ended badly are removed.
+    /// `.rdp` files (and on macOS `.command` scripts) go in `dir`; leftovers of an earlier run
+    /// that ended badly are removed.
     pub fn new(dir: PathBuf) -> Self {
         let leftovers = dir.clone();
-        std::thread::spawn(move || remove_rdp_files(&leftovers));
+        std::thread::spawn(move || remove_temporary_files(&leftovers));
         let (sender, receiver) = channel();
         Self {
             dir,
@@ -293,11 +294,16 @@ impl Launcher for ExternalLauncher {
     }
 
     fn open_ssh(&mut self, job: SshJob) {
+        // Only macOS writes it: a `.command` script for Terminal, which removes itself.
+        self.count += 1;
+        let file = self
+            .dir
+            .join(format!("{}-{}.command", std::process::id(), self.count));
         let sender = self.sender.clone();
         let waker = self.waker.clone();
         std::thread::spawn(move || {
             let host = job.host.name.clone();
-            if let Err(error) = os::run_external_terminal(job) {
+            if let Err(error) = os::run_external_terminal(job, &file) {
                 let _ = sender.send(Notice::Failed { host, error });
                 if let Some(wake) = &waker {
                     wake();
@@ -389,7 +395,6 @@ impl Launcher for ExternalLauncher {
 
 /// With a profile, `ssh` asks HostCon itself for the password (see `askpass`), even with a
 /// terminal at hand. Only the profile's name travels; nothing without a profile.
-#[cfg_attr(not(windows), allow(dead_code))] // macOS: Issue #58
 fn askpass_env(profile: Option<&str>) -> Vec<(String, String)> {
     let (Some(profile), Ok(hostcon)) = (profile, std::env::current_exe()) else {
         return Vec::new();
@@ -404,7 +409,7 @@ fn askpass_env(profile: Option<&str>) -> Vec<(String, String)> {
     ]
 }
 
-fn remove_rdp_files(dir: &Path) {
+fn remove_temporary_files(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -412,7 +417,7 @@ fn remove_rdp_files(dir: &Path) {
         let path = entry.path();
         if path
             .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("rdp"))
+            .is_some_and(|e| e.eq_ignore_ascii_case("rdp") || e.eq_ignore_ascii_case("command"))
         {
             let _ = std::fs::remove_file(path);
         }
@@ -439,7 +444,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("old.rdp"), "x").unwrap();
         std::fs::write(dir.join("keep.txt"), "x").unwrap();
-        remove_rdp_files(&dir);
+        remove_temporary_files(&dir);
         assert!(!dir.join("old.rdp").exists() && dir.join("keep.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

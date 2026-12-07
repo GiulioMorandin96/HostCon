@@ -8,6 +8,7 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 - Colore di accento: in «Impostazioni», accanto a «Tema», si sceglie il colore della scheda in primo piano, della selezione e dei collegamenti tra blu (di serie), verde, viola, arancio, rosso, rosa e grigio. Vale subito, col tema chiaro come con quello scuro (#53).
 - Primo passo verso la versione per Mac (Apple Silicon): HostCon si compila e si prova anche su macOS. Su Windows non cambia niente. Per ora su Mac si aprono solo le pagine web; credenziali, SSH, RDP, VNC e il pacchetto `.dmg` arrivano con le prossime versioni (#56).
 - Mac: i profili di credenziali (utente e password) stanno nel Portachiavi del Mac, come su Windows stanno nell'archivio credenziali. Si creano, cambiano e cancellano da «Credenziali», e l'importazione da mRemoteNG li salva lì (#57).
+- Mac: SSH funziona come su Windows, con il client SSH di macOS. Il doppio clic apre il terminale nella scheda; «Apri in finestra esterna» apre una finestra del Terminale. Con un profilo la password la dà HostCon dal Portachiavi; la domanda su una chiave host nuova compare in una finestra Sì/No (di serie «No»). Telnet funziona se è installato un client (per esempio con Homebrew), altrimenti HostCon dice come averlo (#58).
 
 ## 0.1.1 — 2026-12-07
 
