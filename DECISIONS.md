@@ -1,0 +1,35 @@
+# Decisioni (ADR brevi)
+
+Formato: contesto, decisione, conseguenze. Una decisione non si cancella: si supera con una nuova che la cita. I dettagli e i confronti stanno in `docs/analisi.md`.
+
+## ADR-0001 — Rust con eframe/egui (2026-12-07)
+
+**Contesto.** Serve un'app Windows rapida e leggera, distribuita come un solo `.exe`. Alternative valutate: C#/.NET, Tauri, C++/Win32, Go; per l'interfaccia Slint, iced, Win32 puro.
+
+**Decisione.** Rust stable con `eframe` (egui). Solo Windows 10/11 a 64 bit.
+
+**Conseguenze.** Avvio immediato, nessun runtime, stessa toolchain e stessi controlli di RUP. Il controllo RDP di Microsoft non ha un'integrazione pronta come in .NET: va ospitato a mano (ADR-0002). Se quella strada fallisce, questa decisione si riapre prima di proseguire.
+
+## ADR-0002 — RDP: prima `mstsc` esterno, poi controllo ActiveX incorporato (2026-12-07)
+
+**Contesto.** Scrivere un client RDP è fuori discussione; il motore Microsoft è già su ogni Windows.
+
+**Decisione.** (1) Subito: file `.rdp` temporaneo senza password + `mstsc.exe`, credenziali dall'archivio di Windows. Resta per sempre come «Apri in finestra esterna». (2) Poi: controllo ActiveX `MsTscAx` in una finestra figlia dentro la scheda, dopo uno spike che lo confermi **[DA VERIFICARE]**. (3) IronRDP solo come alternativa se (2) si rivela fragile.
+
+**Conseguenze.** L'app è utile già alla tappa M1. Tutto il codice COM/`unsafe` resta confinato in `session/rdp_embedded`.
+
+## ADR-0003 — SSH: `ssh.exe` di sistema in ConPTY, terminale disegnato da noi (2026-12-07)
+
+**Contesto.** Servono chiavi, agente, `~/.ssh/config` e salti senza reimplementarli.
+
+**Decisione.** Un componente «terminale» (ConPTY + `alacritty_terminal`) che esegue `ssh.exe`; lo stesso componente serve Telnet, PowerShell remoto e altri programmi a riga di comando. `russh` solo in una seconda fase, se servono password SSH salvate o SFTP.
+
+**Conseguenze.** Un solo componente per molti protocolli. Le password SSH non vengono passate in automatico: si spinge sulle chiavi. Il disegno del terminale in egui è **[DA VERIFICARE]** con uno spike.
+
+## ADR-0004 — Nessun segreto su file (2026-12-07)
+
+**Contesto.** mRemoteNG tiene le password nel file delle connessioni, cifrate con una password spesso lasciata a quella di serie.
+
+**Decisione.** `connections.toml` contiene solo dati non segreti e il nome del profilo credenziali. I segreti stanno nell'archivio credenziali di Windows.
+
+**Conseguenze.** Il file si può copiare e sincronizzare senza rischi. Le credenziali non migrano da un PC all'altro con il file: vanno reinserite (o importate) sul nuovo PC.

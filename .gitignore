@@ -1,0 +1,5 @@
+/target
+*.rdp
+*.bak
+.env
+.claude/settings.local.json
