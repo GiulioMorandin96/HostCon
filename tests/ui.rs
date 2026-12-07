@@ -576,3 +576,33 @@ fn a_web_page_is_saved_from_a_pasted_address_and_opens_in_the_browser() {
     ));
     assert!(harness.state().tabs.is_empty());
 }
+
+#[test]
+fn ctrl_q_never_quits_and_zoom_keys_go_to_the_terminal_in_front() {
+    let (mut harness, _recorder) = harness_recording(sample());
+    let options = |harness: &Harness<'static, HostConApp>| {
+        harness
+            .ctx
+            .options(|o| (o.quit_shortcuts.is_empty(), o.zoom_with_keyboard))
+    };
+    // On the Dashboard: no quit key, zoom as usual.
+    assert_eq!(options(&harness), (true, true));
+    harness.key_press_modifiers(Modifiers::CTRL, Key::Q);
+    harness.run();
+    assert!(!harness.ctx.input(|i| i.viewport().close_requested()));
+
+    for _ in 0..2 {
+        harness
+            .get_by_role_and_label(Role::Button, "web-01")
+            .click();
+        harness.step();
+    }
+    harness.run();
+    assert_eq!(harness.state().active, Some(0));
+    // A terminal in front: Ctrl+Q and the zoom keys reach the program.
+    assert_eq!(options(&harness), (true, false));
+    harness.key_press_modifiers(Modifiers::CTRL, Key::Q);
+    harness.run();
+    let terminal = harness.state().tabs[0].terminal.as_ref().unwrap();
+    assert_eq!(terminal.written(), b"\x11");
+}

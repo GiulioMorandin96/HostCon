@@ -308,9 +308,10 @@ pub struct HostConApp {
     pixels_per_point: f32,
     /// How many cells a terminal gets in the session area; set by `ui` on every frame.
     pub terminal_grid: GridSize,
-    /// egui's own shortcuts (Ctrl+Q quits, Ctrl +/− zooms) are off while a terminal is in
-    /// front: those keys belong to the program.
-    shortcuts_off: bool,
+    /// Whether egui's zoom keys (Ctrl +/−) were last turned off, because a terminal was in
+    /// front and those keys belong to the program; `None` before the first frame. Ctrl+Q
+    /// never quits: closing HostCon closes every session, so only the window's X does it.
+    shortcuts_off: Option<bool>,
     /// An import under way: the files being picked or read on a thread of their own. `None`
     /// from the thread means the user picked nothing.
     import: Option<Receiver<Option<Result<Plan, ImportError>>>>,
@@ -474,7 +475,7 @@ impl HostConApp {
             session_area: egui::Rect::NOTHING,
             pixels_per_point: 1.0,
             terminal_grid: GridSize::DEFAULT,
-            shortcuts_off: false,
+            shortcuts_off: None,
             import: None,
             repaint: None,
             // No checks over the network unless the settings ask for them (see `load`).
@@ -1364,22 +1365,18 @@ impl HostConApp {
                 .is_some_and(SessionTab::is_terminal)
     }
 
-    /// Ctrl+Q and Ctrl +/− go to the terminal in front instead of quitting or zooming.
+    /// Ctrl+Q never quits (egui would close HostCon and every session at once); Ctrl +/−
+    /// zoom the interface, except with a terminal in front, where they go to the program.
     fn terminal_shortcuts(&mut self, ctx: &egui::Context) {
         let off = self.terminal_has_keyboard();
-        if off == self.shortcuts_off {
+        if self.shortcuts_off == Some(off) {
             return;
         }
-        self.shortcuts_off = off;
+        self.shortcuts_off = Some(off);
         let normal = egui::Options::default();
         ctx.options_mut(|o| {
-            if off {
-                o.quit_shortcuts.clear();
-                o.zoom_with_keyboard = false;
-            } else {
-                o.quit_shortcuts = normal.quit_shortcuts;
-                o.zoom_with_keyboard = normal.zoom_with_keyboard;
-            }
+            o.quit_shortcuts.clear();
+            o.zoom_with_keyboard = !off && normal.zoom_with_keyboard;
         });
     }
 }
