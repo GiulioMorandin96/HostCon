@@ -1,5 +1,6 @@
-//! Draws the window: tab strip, Dashboard (side list + connection cards), session
-//! placeholders and dialogs. It never changes the catalog: it returns `Action`s for `app`.
+//! Draws the window: tab strip, Dashboard (side list + connection cards), what lies under a
+//! session window, and dialogs. It never changes the catalog: it returns `Action`s for `app`.
+//! The session windows themselves are placed by `app`, over the area left free here.
 
 use eframe::egui::{
     self, Align, Color32, CornerRadius, Key, Layout, Modifiers, RichText, Sense, StrokeKind,
@@ -41,10 +42,14 @@ pub fn draw(app: &mut HostConApp, root: &mut egui::Ui) -> Vec<Action> {
         });
     }
 
-    match app.active.and_then(|index| app.tabs.get(index)) {
-        Some(tab) => {
-            let host = app.catalog.host(tab.host);
-            egui::CentralPanel::default().show(root, |ui| session_placeholder(ui, host));
+    // What is left is the session area: the session window of the tab in front goes there.
+    app.session_area = root.available_rect_before_wrap();
+    match app.active.filter(|index| *index < app.tabs.len()) {
+        Some(index) => {
+            let tab = &app.tabs[index];
+            egui::CentralPanel::default().show(root, |ui| {
+                session_view(ui, index, tab.ended.as_deref(), &mut actions)
+            });
         }
         None => dashboard(app, root, &mut actions),
     }
@@ -53,8 +58,10 @@ pub fn draw(app: &mut HostConApp, root: &mut egui::Ui) -> Vec<Action> {
     actions
 }
 
+/// Dashboard, the tabs, and on the right what can be done with the session in front. No
+/// tooltips here: they would open under the session window.
 fn tab_strip(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-    ui.horizontal_wrapped(|ui| {
+    ui.horizontal(|ui| {
         if ui
             .selectable_label(app.active.is_none(), text::DASHBOARD)
             .clicked()
@@ -67,27 +74,48 @@ fn tab_strip(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
             if label.clicked() {
                 actions.push(Action::SelectTab(index));
             }
-            if label.middle_clicked() || ui.small_button("×").on_hover_text(text::CLOSE).clicked()
-            {
+            if label.middle_clicked() || ui.small_button("×").clicked() {
                 actions.push(Action::CloseTab(index));
             }
         }
+        let Some(index) = app.active.filter(|index| *index < app.tabs.len()) else {
+            return;
+        };
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.small_button(text::OPEN_EXTERNAL).clicked() {
+                actions.push(Action::MoveOutside(index));
+            }
+            if app.tabs[index].ended.is_none() && ui.small_button(text::FULL_SCREEN).clicked() {
+                actions.push(Action::FullScreen(index));
+            }
+        });
     });
 }
 
-fn session_placeholder(ui: &mut egui::Ui, host: Option<&Host>) {
-    ui.centered_and_justified(|ui| {
-        let title = match host {
-            Some(host) => format!(
-                "{} — {} {}:{}",
-                host.name,
-                text::protocol(host.protocol),
-                host.address,
-                host.effective_port()
-            ),
-            None => String::new(),
-        };
-        ui.label(format!("{title}\n\n{}", text::SESSION_PLACEHOLDER));
+/// Under the session window: seen while connecting, and when the session has ended.
+fn session_view(ui: &mut egui::Ui, index: usize, ended: Option<&str>, actions: &mut Vec<Action>) {
+    let Some(reason) = ended else {
+        ui.centered_and_justified(|ui| ui.weak(text::CONNECTING));
+        return;
+    };
+    ui.vertical_centered(|ui| {
+        ui.add_space(ui.available_height() / 3.0);
+        ui.label(reason);
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            // Centre the three buttons in the row.
+            let width = 330.0_f32.min(ui.available_width());
+            ui.add_space((ui.available_width() - width) / 2.0);
+            if ui.button(text::RECONNECT).clicked() {
+                actions.push(Action::Reconnect(index));
+            }
+            if ui.button(text::OPEN_EXTERNAL).clicked() {
+                actions.push(Action::MoveOutside(index));
+            }
+            if ui.button(text::CLOSE).clicked() {
+                actions.push(Action::CloseTab(index));
+            }
+        });
     });
 }
 
@@ -273,6 +301,9 @@ fn host_menu(ui: &mut egui::Ui, catalog: &Catalog, host: &Host, actions: &mut Ve
         }
     };
     pick(ui, text::CONNECT, Action::OpenHost(host.id));
+    if host.protocol == Protocol::Rdp {
+        pick(ui, text::OPEN_EXTERNAL, Action::OpenExternal(host.id));
+    }
     pick(ui, text::EDIT, Action::EditHost(host.id));
     pick(ui, text::DUPLICATE, Action::DuplicateHost(host.id));
     let favorite = if host.favorite {

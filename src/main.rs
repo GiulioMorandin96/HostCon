@@ -23,6 +23,18 @@ fn main() -> eframe::Result {
     eframe::run_native(
         app::APP_NAME,
         options,
-        Box::new(|_cc| Ok(Box::new(app::HostConApp::load()))),
+        Box::new(|cc| {
+            let parent = main_window(cc);
+            Ok(Box::new(app::HostConApp::load().with_parent_window(parent)))
+        }),
     )
+}
+
+/// Handle of the main window: RDP sessions open inside it.
+fn main_window(cc: &eframe::CreationContext<'_>) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match cc.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
 }

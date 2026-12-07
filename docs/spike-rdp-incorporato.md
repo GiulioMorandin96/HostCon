@@ -60,6 +60,8 @@ Poi scrivere la password nel campo e premere «Connetti».
 - **Dimensione del desktop remoto**: nello spike è fissata alla connessione con `SmartSizing` (l'immagine si adatta in scala). Il ridimensionamento vero della sessione (`UpdateSessionDisplaySettings`) è da aggiungere.
 - **Evento 27** non mappato (probabilmente lo stato della connessione di rete): innocuo.
 
+Nella issue #8: risveglio con `request_repaint` dall'oggetto degli eventi, testo degli errori letto come stringa, ridimensionamento vero con `UpdateSessionDisplaySettings`, credenziali del profilo passate al controllo. Acceleratori ancora non gestiti. Vedi ADR-0002 in `DECISIONS.md`.
+
 ## Decisione
 
 Si resta su **Rust** (ADR-0001) e sulla strada del controllo ActiveX (ADR-0002): confermata. Il marcatore di ipotesi su RDP è stato tolto da `docs/analisi.md` e da ADR-0002. La versione vera si costruisce nella issue #8, ripartendo da `spikes/rdp-embedded/src/rdp.rs`.

@@ -767,10 +767,12 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "egui_kittest",
+ "raw-window-handle",
  "serde",
  "thiserror 2.0.21",
  "toml",
  "windows",
+ "windows-core",
 ]
 
 [[package]]
