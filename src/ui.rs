@@ -141,58 +141,159 @@ fn shortcuts(app: &mut HostConApp, root: &mut egui::Ui, actions: &mut Vec<Action
     }
 }
 
-/// Dashboard and the commands of the whole app, the tabs, and on the right what can be done
-/// with the session in front. No tooltips while a session is in front: they would open under
-/// the session window. The commands open dialogs, which hide the session window.
+/// On the left the tabs (Dashboard and the sessions), on the right the commands: what can be
+/// done with the session in front, then those of the whole app. Tabs and commands look
+/// different: a tab is a box (the one in front is lit and underlined), a command is bare text
+/// that shows its frame only under the mouse. No tooltips while a session is in front: they
+/// would open under the session window. The commands open dialogs, which hide the session
+/// window.
 fn tab_strip(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        if ui
-            .selectable_label(app.active.is_none(), text::DASHBOARD)
-            .clicked()
-        {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if tab(ui, text::DASHBOARD, app.active.is_none(), false).select {
             actions.push(Action::ShowDashboard);
         }
-        if ui.button(text::PROFILES).clicked() {
-            actions.push(Action::ShowProfiles);
-        }
-        let import = ui.add_enabled(!app.importing(), egui::Button::new(text::IMPORT));
-        let import = if app.active.is_none() {
-            import.on_disabled_hover_text(text::IMPORT_READING)
-        } else {
-            import
-        };
-        if import.clicked() {
-            actions.push(Action::Import);
-        }
-        if ui.button(text::SETTINGS).clicked() {
-            actions.push(Action::ShowSettings);
-        }
-        for (index, tab) in app.tabs.iter().enumerate() {
-            ui.separator();
-            let label = ui.selectable_label(app.active == Some(index), &tab.title);
-            if label.clicked() {
+        for (index, session) in app.tabs.iter().enumerate() {
+            let clicked = tab(ui, &session.title, app.active == Some(index), true);
+            if clicked.select {
                 actions.push(Action::SelectTab(index));
             }
-            if label.middle_clicked() || ui.small_button("×").clicked() {
+            if clicked.close {
                 actions.push(Action::CloseTab(index));
             }
         }
-        let Some(index) = app.active.filter(|index| *index < app.tabs.len()) else {
-            return;
-        };
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.small_button(text::OPEN_EXTERNAL).clicked() {
+            if ui.add(command(text::SETTINGS)).clicked() {
+                actions.push(Action::ShowSettings);
+            }
+            let import = ui.add_enabled(!app.importing(), command(text::IMPORT));
+            let import = if app.active.is_none() {
+                import.on_disabled_hover_text(text::IMPORT_READING)
+            } else {
+                import
+            };
+            if import.clicked() {
+                actions.push(Action::Import);
+            }
+            if ui.add(command(text::PROFILES)).clicked() {
+                actions.push(Action::ShowProfiles);
+            }
+            let Some(index) = app.active.filter(|index| *index < app.tabs.len()) else {
+                return;
+            };
+            ui.separator();
+            if ui.add(command(text::OPEN_EXTERNAL)).clicked() {
                 actions.push(Action::MoveOutside(index));
             }
-            let tab = &app.tabs[index];
-            if tab.ended.is_none()
-                && !tab.is_terminal()
-                && ui.small_button(text::FULL_SCREEN).clicked()
+            let session = &app.tabs[index];
+            if session.ended.is_none()
+                && !session.is_terminal()
+                && ui.add(command(text::FULL_SCREEN)).clicked()
             {
                 actions.push(Action::FullScreen(index));
             }
         });
     });
+}
+
+/// A command of the tab strip: text only, framed under the mouse.
+fn command(label: &str) -> egui::Button<'_> {
+    egui::Button::new(label).frame_when_inactive(false)
+}
+
+/// What was clicked on a tab.
+struct TabClick {
+    select: bool,
+    /// × or a middle click.
+    close: bool,
+}
+
+/// A tab of the strip: a box with the title and, when `closable`, a × inside it. The tab in
+/// front is filled and underlined with the accent colour.
+fn tab(ui: &mut egui::Ui, title: &str, selected: bool, closable: bool) -> TabClick {
+    const PADDING: f32 = 10.0;
+    const CLOSE_SIZE: f32 = 16.0;
+    let visuals = ui.visuals().clone();
+    let text_color = if selected {
+        visuals.strong_text_color()
+    } else {
+        visuals.text_color()
+    };
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(title.to_owned(), font, text_color);
+    let close_width = if closable { CLOSE_SIZE + 2.0 } else { 0.0 };
+    let size = vec2(
+        PADDING * 2.0 + galley.size().x + close_width,
+        ui.spacing().interact_size.y + 6.0,
+    );
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, title));
+
+    let radius = CornerRadius::same(5);
+    if selected {
+        ui.painter()
+            .rect_filled(rect, radius, visuals.widgets.inactive.weak_bg_fill);
+        let line =
+            egui::Rect::from_min_max(rect.left_bottom() - vec2(0.0, 2.0), rect.right_bottom());
+        ui.painter().rect_filled(
+            line.shrink2(vec2(4.0, 0.0)),
+            CornerRadius::same(1),
+            visuals.selection.bg_fill,
+        );
+    } else {
+        let fill = if response.hovered() {
+            visuals.widgets.hovered.weak_bg_fill
+        } else {
+            Color32::TRANSPARENT
+        };
+        ui.painter().rect(
+            rect,
+            radius,
+            fill,
+            visuals.widgets.noninteractive.bg_stroke,
+            StrokeKind::Inside,
+        );
+    }
+    let text_pos = egui::pos2(
+        rect.left() + PADDING,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter().galley(text_pos, galley, text_color);
+
+    let mut close = response.middle_clicked();
+    if closable {
+        let center = egui::pos2(
+            rect.right() - PADDING / 2.0 - CLOSE_SIZE / 2.0,
+            rect.center().y,
+        );
+        let close_rect = egui::Rect::from_center_size(center, vec2(CLOSE_SIZE, CLOSE_SIZE));
+        let button = ui.interact(close_rect, response.id.with("close"), Sense::click());
+        button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "×"));
+        let color = if button.hovered() {
+            ui.painter().circle_filled(
+                center,
+                CLOSE_SIZE / 2.0,
+                visuals.widgets.active.weak_bg_fill,
+            );
+            visuals.strong_text_color()
+        } else {
+            visuals.weak_text_color()
+        };
+        ui.painter().text(
+            center,
+            egui::Align2::CENTER_CENTER,
+            "×",
+            egui::FontId::proportional(14.0),
+            color,
+        );
+        close |= button.clicked();
+    }
+    TabClick {
+        select: response.clicked() && !close,
+        close,
+    }
 }
 
 /// Under the session window: seen while connecting, and when the session has ended.
