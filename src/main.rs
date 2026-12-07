@@ -1,16 +1,24 @@
-//! HostCon entry point: opens the main window, or answers `ssh` when started as its
-//! askpass helper (see `askpass`).
+//! HostCon entry point: opens the main window, answers `ssh` when started as its
+//! askpass helper (see `askpass`), or removes the credential profiles for the uninstaller.
 //! Does not hold any application logic; that lives in the library.
 
 // No console window behind the app in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui;
-use hostcon::{app, askpass};
+use hostcon::{app, askpass, secrets};
+
+/// Removes every HostCon credential profile and exits (see `packaging/windows/hostcon.nsi`).
+const FORGET_PROFILES: &str = "--forget-profiles";
 
 fn main() -> eframe::Result {
     if let Some((profile, prompt)) = askpass::request() {
         std::process::exit(askpass::run(&profile, &prompt));
+    }
+    // The uninstaller, when the user chooses to remove their data too.
+    if std::env::args().nth(1).as_deref() == Some(FORGET_PROFILES) {
+        let removed = secrets::delete_all(&mut secrets::WindowsVault);
+        std::process::exit(if removed.is_ok() { 0 } else { 1 });
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
