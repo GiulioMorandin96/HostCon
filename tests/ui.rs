@@ -4,7 +4,7 @@
 use eframe::egui::{self, Key, Modifiers, Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use hostcon::app::HostConApp;
+use hostcon::app::{Dialog, HostConApp};
 use hostcon::model::{Catalog, Host, Protocol};
 use hostcon::session::{Job, Recorder};
 use hostcon::text;
@@ -391,4 +391,46 @@ fn the_small_credentials_window_saves_a_profile_for_the_new_connection() {
     assert_eq!(app.catalog.hosts()[0].credential.as_deref(), Some("nas"));
     assert_eq!(app.profiles.len(), 1);
     assert_eq!(app.profiles[0].user, "root");
+}
+
+#[test]
+fn the_import_preview_says_what_comes_in_and_imports_on_confirm() {
+    let dir = std::env::temp_dir().join(format!("hostcon-ui-import-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut files = Vec::new();
+    for (name, address) in [
+        ("Ufficio", "pc.lab.test"),
+        ("Magazzino", "mag.lab.test:3390"),
+    ] {
+        let path = dir.join(format!("{name}.rdp"));
+        std::fs::write(
+            &path,
+            format!("full address:s:{address}\r\nusername:s:mario\r\n"),
+        )
+        .unwrap();
+        files.push(path);
+    }
+    let plan = hostcon::import::read_files(&files).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let mut harness = harness(Catalog::default());
+    harness.state_mut().dialog = Some(Dialog::Import(plan));
+    harness.run();
+    harness.get_by_label(text::import_title(false));
+    harness.get_by_label(&text::import_hosts(2, 0));
+    harness.get_by_label(&text::import_users_without_password(2));
+
+    harness.get_by_label(text::IMPORT_CONFIRM).click();
+    harness.run();
+    let app = harness.state();
+    assert!(app.dialog.is_none());
+    let names: Vec<&str> = app
+        .catalog
+        .hosts()
+        .iter()
+        .map(|h| h.name.as_str())
+        .collect();
+    assert_eq!(names, ["Ufficio", "Magazzino"]);
+    assert_eq!(app.catalog.hosts()[1].port, Some(3390));
+    assert!(app.catalog.folders().is_empty());
 }
