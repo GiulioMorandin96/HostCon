@@ -16,4 +16,5 @@ pub mod store;
 pub mod terminal_view;
 pub mod text;
 pub mod ui;
+pub mod update;
 pub mod view;

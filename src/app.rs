@@ -26,12 +26,30 @@ use crate::session::{
     SshJob, VncJob, WebJob,
 };
 use crate::terminal_view::TerminalView;
+use crate::update::{self, Check, Release, UpdateError};
 use crate::view::Filter;
 use crate::{store, text, ui};
 
 pub const APP_NAME: &str = "HostCon";
-/// Where the installer of each version is published (ADR-0007): only opened in the browser.
-const RELEASES_URL: &str = "https://github.com/GiulioMorandin96/HostCon/releases";
+
+/// Where an update the user asked for stands (ADR-0011); shown in the settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateState {
+    Idle,
+    Checking,
+    UpToDate,
+    Available(Release),
+    /// Being downloaded and checked; then the install starts and HostCon closes.
+    Downloading(Release),
+}
+
+/// What the update thread has to say.
+#[derive(Debug)]
+pub enum UpdateNews {
+    Checked(Result<Check, UpdateError>),
+    /// The install has started, and waits for HostCon to close.
+    Installing(Result<(), UpdateError>),
+}
 
 /// How long the tab must keep its size before the remote desktop follows it.
 const RESIZE_DELAY: Duration = Duration::from_millis(400);
@@ -326,7 +344,12 @@ pub enum Action {
     /// Opens a connection typed in the search box, without saving it.
     QuickConnect(Box<Host>),
     ShowSettings,
-    /// Opens the page of the releases in the browser: HostCon never checks for updates itself.
+    /// Asks for the latest version: only on the user's click, never by itself (ADR-0011).
+    CheckUpdates,
+    /// Downloads the version found, installs it and restarts HostCon; where this copy cannot
+    /// replace itself (portable), opens its page instead.
+    InstallUpdate,
+    /// Opens the page of the version found, or of every release, in the browser.
     OpenReleases,
     /// The next tab to the right, after the last one the Dashboard (Ctrl+Tab).
     NextTab,
@@ -401,6 +424,17 @@ pub struct HostConApp {
     /// Whether the RDP client gets the profile's password: not on macOS, where Windows App asks
     /// for it itself (the Keychain is then never read for RDP). On in the tests.
     rdp_password: bool,
+    pub update: UpdateState,
+    /// The check or the download under way, on a thread of its own.
+    update_job: Option<Receiver<UpdateNews>>,
+    /// Whether this copy of HostCon can install an update itself; off in the tests, so that
+    /// they never start an installer.
+    pub can_install: bool,
+    /// Asks for the latest version: GitHub on this PC, a stand-in in the tests, which never
+    /// go to the network.
+    check_update: fn() -> Result<Check, UpdateError>,
+    /// Set when the update's install has started: the window closes at the end of the frame.
+    pub quitting: bool,
 }
 
 /// What the bar at the bottom of the window says.
@@ -507,6 +541,20 @@ impl HostConApp {
             .with_launcher(Box::new(ExternalLauncher::default()))
             .with_rdp_in_tab(crate::session::RDP_IN_TAB)
             .with_rdp_password(crate::session::RDP_PASSWORD)
+            .with_can_install(update::can_install())
+            .with_update_check(update::check)
+    }
+
+    /// Where «Cerca aggiornamenti» asks for the latest version.
+    pub fn with_update_check(mut self, check: fn() -> Result<Check, UpdateError>) -> Self {
+        self.check_update = check;
+        self
+    }
+
+    /// Whether «Aggiorna e riavvia» installs the update or only opens its page.
+    pub fn with_can_install(mut self, can_install: bool) -> Self {
+        self.can_install = can_install;
+        self
     }
 
     /// Opens sessions with the given launcher instead of only recording them.
@@ -575,6 +623,12 @@ impl HostConApp {
             previews_read: false,
             rdp_in_tab: true,
             rdp_password: true,
+            update: UpdateState::Idle,
+            update_job: None,
+            can_install: false,
+            // No request over the network unless `load` sets the real one.
+            check_update: || Ok(Check::UpToDate),
+            quitting: false,
         }
     }
 
@@ -762,10 +816,32 @@ impl HostConApp {
             }
             Action::ImportFiles(paths) => self.start_import(move || paths),
             Action::DismissNotice => self.message = None,
-            Action::OpenReleases => self.launcher.open_page(PageJob {
-                name: text::CHECK_UPDATES.to_owned(),
-                url: RELEASES_URL.to_owned(),
-            }),
+            Action::CheckUpdates => {
+                let check = self.check_update;
+                self.start_update(UpdateState::Checking, move || UpdateNews::Checked(check()));
+            }
+            Action::InstallUpdate => {
+                if let UpdateState::Available(release) = &self.update {
+                    let release = release.clone();
+                    if self.can_install {
+                        self.start_update(UpdateState::Downloading(release.clone()), move || {
+                            UpdateNews::Installing(update::download_and_install(&release))
+                        });
+                    } else {
+                        self.apply(Action::OpenReleases);
+                    }
+                }
+            }
+            Action::OpenReleases => {
+                let version = match &self.update {
+                    UpdateState::Available(r) | UpdateState::Downloading(r) => Some(r.version),
+                    _ => None,
+                };
+                self.launcher.open_page(PageJob {
+                    name: text::CHECK_UPDATES.to_owned(),
+                    url: update::releases_page(version),
+                });
+            }
             // Leaving a profile dialog goes back to the list of profiles.
             Action::CancelDialog => {
                 self.dialog = match self.dialog.take() {
@@ -1546,6 +1622,71 @@ impl HostConApp {
         }
     }
 
+    /// Runs a step of the update on a thread of its own: the network never holds up the
+    /// interface. Its news comes back in `collect_update`.
+    fn start_update(
+        &mut self,
+        state: UpdateState,
+        job: impl FnOnce() -> UpdateNews + Send + 'static,
+    ) {
+        if self.update_job.is_some() {
+            return;
+        }
+        let (sender, receiver) = channel();
+        let repaint = self.repaint.clone();
+        let started = std::thread::Builder::new()
+            .name("update".into())
+            .spawn(move || {
+                // The interface may have gone away meanwhile: nothing to tell then.
+                let _ = sender.send(job());
+                if let Some(repaint) = repaint {
+                    repaint.request_repaint();
+                }
+            });
+        match started {
+            Ok(_) => {
+                self.update = state;
+                self.update_job = Some(receiver);
+            }
+            Err(error) => self.show_error(text::update_failed(&UpdateError::Thread(error))),
+        }
+    }
+
+    fn collect_update(&mut self) {
+        let Some(receiver) = &self.update_job else {
+            return;
+        };
+        let news = match receiver.try_recv() {
+            Ok(news) => news,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                UpdateNews::Checked(Err(UpdateError::Download("stopped".into())))
+            }
+        };
+        self.update_job = None;
+        self.finish_update(news);
+    }
+
+    /// What the check found, or the install started: then HostCon closes, for the installer
+    /// to replace it.
+    pub fn finish_update(&mut self, news: UpdateNews) {
+        match news {
+            UpdateNews::Checked(Ok(Check::UpToDate)) => self.update = UpdateState::UpToDate,
+            UpdateNews::Checked(Ok(Check::Available(release))) => {
+                self.update = UpdateState::Available(release);
+            }
+            UpdateNews::Installing(Ok(())) => self.quitting = true,
+            UpdateNews::Checked(Err(error)) | UpdateNews::Installing(Err(error)) => {
+                // After a failed download the version is still there, to try again.
+                self.update = match std::mem::replace(&mut self.update, UpdateState::Idle) {
+                    UpdateState::Downloading(release) => UpdateState::Available(release),
+                    _ => UpdateState::Idle,
+                };
+                self.show_error(text::update_failed(&error));
+            }
+        }
+    }
+
     /// The import's plan, once read: shown for confirmation, or the reason it failed.
     fn collect_import(&mut self) {
         let Some(receiver) = &self.import else {
@@ -1620,6 +1761,7 @@ impl HostConApp {
         }
         self.pixels_per_point = ctx.pixels_per_point();
         self.collect_import();
+        self.collect_update();
         self.collect_notices();
         self.collect_session_events();
         for action in ui::draw(self, root) {
@@ -1630,6 +1772,10 @@ impl HostConApp {
         self.terminal_shortcuts(&ctx);
         self.apply_theme(&ctx);
         self.check_reachability(&ctx);
+        if self.quitting {
+            // Like the window's X: every session closes with HostCon.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 
     fn apply_theme(&mut self, ctx: &egui::Context) {
@@ -2604,20 +2750,91 @@ mod tests {
         assert!(recorded_ssh(&recorder).user.is_none());
     }
 
+    fn release() -> Release {
+        Release {
+            version: update::Version(9, 0, 0),
+            file: "HostCon-9.0.0-Setup.exe".into(),
+            sha256: [0; 32],
+        }
+    }
+
+    fn recorded_page(recorder: &Recorder) -> String {
+        let jobs = recorder.jobs.lock().unwrap();
+        let [Job::Page(job)] = jobs.as_slice() else {
+            panic!("not one page: {jobs:?}");
+        };
+        job.url.clone()
+    }
+
     #[test]
-    fn check_updates_only_opens_the_releases_page() {
+    fn the_releases_page_is_the_public_one() {
         let recorder = Recorder::default();
         let mut app = app().with_launcher(Box::new(recorder.clone()));
         app.apply(Action::ShowSettings);
         app.apply(Action::OpenReleases);
-        let jobs = recorder.jobs.lock().unwrap();
-        let [Job::Page(job)] = jobs.as_slice() else {
-            panic!("not a page: {jobs:?}");
-        };
-        assert_eq!(job.url, RELEASES_URL);
-        assert!(job.url.starts_with("https://"));
+        assert_eq!(recorded_page(&recorder), update::releases_page(None));
+        assert!(recorded_page(&recorder).starts_with("https://github.com/"));
         // The settings stay open, with what was being changed.
         assert!(matches!(app.dialog, Some(Dialog::Settings(_))));
+    }
+
+    #[test]
+    fn a_check_shows_what_it_found() {
+        let mut app = app();
+        assert_eq!(app.update, UpdateState::Idle);
+        app.finish_update(UpdateNews::Checked(Ok(Check::UpToDate)));
+        assert_eq!(app.update, UpdateState::UpToDate);
+        app.finish_update(UpdateNews::Checked(Ok(Check::Available(release()))));
+        assert_eq!(app.update, UpdateState::Available(release()));
+        assert!(app.message.is_none() && !app.quitting);
+    }
+
+    #[test]
+    fn a_failed_check_says_why() {
+        let mut app = app();
+        app.finish_update(UpdateNews::Checked(Err(UpdateError::Download(
+            "Could not resolve host".into(),
+        ))));
+        assert_eq!(app.update, UpdateState::Idle);
+        let message = app.message.clone().unwrap();
+        assert_eq!(message.kind, MessageKind::Error);
+        assert!(message.text.contains("Could not resolve host"));
+    }
+
+    #[test]
+    fn a_failed_download_keeps_the_version_to_try_again() {
+        let mut app = app();
+        app.update = UpdateState::Downloading(release());
+        app.finish_update(UpdateNews::Installing(Err(UpdateError::Checksum)));
+        assert_eq!(app.update, UpdateState::Available(release()));
+        assert!(app.message_text().unwrap().contains("SHA-256"));
+        assert!(!app.quitting);
+    }
+
+    #[test]
+    fn hostcon_closes_once_the_install_has_started() {
+        let mut app = app();
+        app.update = UpdateState::Downloading(release());
+        app.finish_update(UpdateNews::Installing(Ok(())));
+        assert!(app.quitting);
+    }
+
+    #[test]
+    fn a_portable_copy_only_opens_the_page_of_the_new_version() {
+        let recorder = Recorder::default();
+        let mut app = app().with_launcher(Box::new(recorder.clone()));
+        assert!(!app.can_install);
+        // Nothing found yet: nothing to install.
+        app.apply(Action::InstallUpdate);
+        assert!(recorder.jobs.lock().unwrap().is_empty());
+        app.update = UpdateState::Available(release());
+        app.apply(Action::InstallUpdate);
+        assert_eq!(
+            recorded_page(&recorder),
+            update::releases_page(Some(update::Version(9, 0, 0)))
+        );
+        assert_eq!(app.update, UpdateState::Available(release()));
+        assert!(app.update_job.is_none());
     }
 
     #[test]

@@ -40,6 +40,11 @@ VIAddVersionKey LegalCopyright "HostCon"
 !include LogicLib.nsh
 !include x64.nsh
 !include WinVer.nsh
+!include FileFunc.nsh
+
+; 1 when HostCon itself started this installer (/UPDATE, ADR-0011): HostCon is closing, so it
+; is waited for, and opened again once updated.
+Var Update
 
 !define MUI_ICON "..\..\assets\hostcon.ico"
 !define MUI_UNICON "..\..\assets\hostcon.ico"
@@ -79,6 +84,7 @@ VIAddVersionKey LegalCopyright "HostCon"
 ; Closes nothing by itself: an open HostCon may hold sessions the user is working in.
 !macro WaitClosed UN
 Function ${UN}WaitClosed
+  StrCpy $R9 0
   ${Do}
     ; A running exe cannot be opened for writing.
     ${IfNot} ${FileExists} "$INSTDIR\hostcon.exe"
@@ -89,6 +95,13 @@ Function ${UN}WaitClosed
     ${IfNot} ${Errors}
       FileClose $0
       ${Break}
+    ${EndIf}
+    ; HostCon closes as soon as it has started the update: up to 30 seconds for it.
+    ${If} $Update == 1
+    ${AndIf} $R9 < 60
+      IntOp $R9 $R9 + 1
+      Sleep 500
+      ${Continue}
     ${EndIf}
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "HostCon è aperto. Chiudilo (le sessioni aperte si chiudono con lui), poi premi «Riprova»." /SD IDCANCEL IDRETRY retry
     SetErrorLevel 2
@@ -113,6 +126,12 @@ Function .onInit
     MessageBox MB_ICONEXCLAMATION "L'installazione di HostCon è già aperta." /SD IDOK
     SetErrorLevel 2
     Quit
+  ${EndIf}
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/UPDATE" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Update 1
   ${EndIf}
   ; An update goes where HostCon already is.
   ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
@@ -167,6 +186,10 @@ Section
   FileClose $0
   IntOp $1 $1 / 1024
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $1
+  ; HostCon closed itself for the update: it comes back by itself too.
+  ${If} $Update == 1
+    Call OpenHostCon
+  ${EndIf}
 SectionEnd
 
 ; Started as the user, like from the Start menu.

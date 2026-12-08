@@ -318,9 +318,40 @@ pub const SETTING_VNC_VIEWER_HINT: &str = "vuoto = cerca TightVNC, TigerVNC, Rea
 #[cfg(not(windows))]
 pub const SETTING_VNC_VIEWER_HINT: &str = "vuoto = Condivisione schermo di macOS";
 pub const CHECK_UPDATES: &str = "Cerca aggiornamenti";
-pub const CHECK_UPDATES_HINT: &str = "Apre nel browser la pagina dei rilasci di HostCon su \
-     GitHub. Se c'è una versione più nuova, il suo installer aggiorna tenendo connessioni e \
-     impostazioni. HostCon non controlla da solo.";
+pub const CHECK_UPDATES_HINT: &str = "Chiede a GitHub qual è l'ultima versione di HostCon. \
+     Lo fa solo quando premi qui: HostCon non controlla mai da solo.";
+pub const UPDATE_CHECKING: &str = "Controllo in corso…";
+pub const UPDATE_NONE: &str = "HostCon è aggiornato.";
+pub fn update_available(version: &str) -> String {
+    format!("C'è HostCon {version}.")
+}
+pub const UPDATE_INSTALL: &str = "Aggiorna e riavvia";
+pub const UPDATE_INSTALL_HINT: &str = "Scarica la nuova versione e ne controlla l'integrità, poi \
+     chiude HostCon, la installa e riapre HostCon. Connessioni, impostazioni e profili di \
+     credenziali restano.";
+pub const UPDATE_SESSIONS_CLOSE: &str = "Le sessioni aperte si chiuderanno.";
+pub const UPDATE_DOWNLOAD: &str = "Scarica";
+pub const UPDATE_DOWNLOAD_HINT: &str = "Questa copia di HostCon non è installata (è quella \
+     portabile): apre la pagina della nuova versione, da cui scaricarla.";
+pub const UPDATE_NEWS: &str = "Novità";
+pub const UPDATE_DOWNLOADING: &str = "Scaricamento in corso…";
+pub fn update_failed(error: &crate::update::UpdateError) -> String {
+    use crate::update::UpdateError;
+    let why = match error {
+        UpdateError::Curl(e) => format!("curl non si avvia ({e})."),
+        UpdateError::Download(said) => format!("GitHub non risponde come previsto ({said})."),
+        UpdateError::NoSums | UpdateError::NoFile => {
+            "l'ultimo rilascio non ha il file per questo sistema.".to_owned()
+        }
+        UpdateError::Checksum => {
+            "il file scaricato non corrisponde al suo SHA-256 ed è stato cancellato.".to_owned()
+        }
+        UpdateError::Disk(e) => format!("impossibile scrivere il file ({e})."),
+        UpdateError::Install(e) => format!("l'installazione non parte ({e})."),
+        UpdateError::Thread(e) => format!("impossibile cominciare ({e})."),
+    };
+    format!("Aggiornamento non riuscito: {why}")
+}
 
 pub const SHORTCUTS: &str = "Scorciatoie da tastiera";
 /// Key and what it does; in a session window (RDP) the keys go to the remote PC.

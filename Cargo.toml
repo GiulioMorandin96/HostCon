@@ -38,6 +38,9 @@ pbkdf2 = "0.13.0"
 sha1 = "0.11.0"
 md-5 = "0.11.0"
 base64 = "0.23.1"
+# The SHA-256 of a downloaded update, checked before it is installed (ADR-0011). Same RustCrypto
+# family as sha1 and md-5 (shares their digest crate): one small crate more.
+sha2 = "0.11"
 
 [target.'cfg(windows)'.dependencies]
 # Windows API bindings only, no runtime weight: credential store, message boxes, and COM/OLE

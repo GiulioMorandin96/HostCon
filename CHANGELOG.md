@@ -4,6 +4,8 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+- Aggiornamenti dall'app: in «Impostazioni», «Cerca aggiornamenti» chiede a GitHub se c'è una versione più nuova, e lo fa solo quando lo premi. Se c'è, «Aggiorna e riavvia» la scarica, ne controlla l'integrità, chiude HostCon (con le sessioni aperte), la installa e lo riapre. Connessioni, impostazioni e profili restano. «Novità» apre la pagina della versione. La versione portabile non si sostituisce da sola: «Scarica» apre la pagina da cui prenderla. Sul Mac la nuova HostCon prende il posto di quella in «Applicazioni». Le versioni fino alla 0.2.0 vanno aggiornate a mano un'ultima volta (#70).
+
 ## 0.2.0 — 2026-12-08
 
 - Icone per le cartelle: in «Nuova cartella» e «Modifica» c'è la riga «Icona», con «Nessuna» (di serie) e dodici simboli da scegliere: logo Windows, pinguino Linux, chiave (SSH), server, rete, web, cloud, database, sicurezza, ufficio/cliente, casa, stella. L'icona compare davanti al nome nella colonna di sinistra e nella scelta della cartella di una connessione, così le cartelle si riconoscono a colpo d'occhio. Sotto le icone si sceglie «Bianco e nero» (di serie, del colore del testo) oppure «A colori»: le emoji a colori di Windows, lette dal sistema solo la prima volta che servono, e il logo Windows in blu (#51).

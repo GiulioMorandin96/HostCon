@@ -10,6 +10,7 @@ use hostcon::reachability::Reach;
 use hostcon::session::{Job, Recorder};
 use hostcon::settings::{Accent, Settings};
 use hostcon::text;
+use hostcon::update::{Check, Release, Version};
 use hostcon::view::Filter;
 
 fn harness(catalog: Catalog) -> Harness<'static, HostConApp> {
@@ -580,17 +581,65 @@ fn a_host_that_answers_gets_a_dot_and_none_when_checks_are_off() {
 }
 
 #[test]
-fn the_settings_show_the_version_and_open_the_releases_page() {
-    let (mut harness, recorder) = harness_recording(Catalog::default());
+fn the_settings_check_for_updates_only_when_asked() {
+    let (mut harness, _) = harness_recording(Catalog::default());
     harness.get_by_label(text::SETTINGS).click();
     harness.run();
     harness.get_by_label(&hostcon::app::title_with_version());
+    assert!(harness.query_by_label(text::UPDATE_NONE).is_none());
     harness.get_by_label(text::CHECK_UPDATES).click();
+    run_until(&mut harness, |h| {
+        h.query_by_label(text::UPDATE_NONE).is_some()
+    });
+    // Still there, to ask again.
+    harness.get_by_label(text::CHECK_UPDATES);
+}
+
+#[test]
+fn a_newer_version_is_offered_with_its_page() {
+    let recorder = Recorder::default();
+    let app = HostConApp::with_catalog(Catalog::default(), None)
+        .with_launcher(Box::new(recorder.clone()))
+        .with_update_check(|| {
+            Ok(Check::Available(Release {
+                version: Version(9, 0, 0),
+                file: "HostCon-9.0.0-Setup.exe".into(),
+                sha256: [0; 32],
+            }))
+        });
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1000.0, 640.0))
+        .build_ui_state(|root, app: &mut HostConApp| app.frame(root), app);
+    harness.run();
+    harness.get_by_label(text::SETTINGS).click();
+    harness.run();
+    harness.get_by_label(text::CHECK_UPDATES).click();
+    let available = text::update_available("9.0.0");
+    run_until(&mut harness, |h| h.query_by_label(&available).is_some());
+    // One more frame: the dialog has grown by a row, and settles where it is clicked.
+    harness.run();
+    // This copy is not installed (tests): the button opens the page of the new version.
+    harness.get_by_label(text::UPDATE_DOWNLOAD).click();
     harness.run();
     assert_eq!(
         opened(&recorder),
-        ["https://github.com/GiulioMorandin96/HostCon/releases"]
+        ["https://github.com/GiulioMorandin96/HostCon-releases/releases/tag/v9.0.0"]
     );
+}
+
+/// Runs frames until `done`: the update check answers from a thread of its own.
+fn run_until(
+    harness: &mut Harness<'static, HostConApp>,
+    done: impl Fn(&Harness<'static, HostConApp>) -> bool,
+) {
+    for _ in 0..100 {
+        harness.step();
+        if done(harness) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("never happened: {:?}", harness.state().update);
 }
 
 #[test]
