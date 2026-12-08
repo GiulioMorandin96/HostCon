@@ -4,7 +4,8 @@
 //! error messages.
 //! It does not decide which host uses which profile: that is `model` (by profile name).
 //! On Windows it also writes, and later removes, the short-lived `TERMSRV/<host>` entry that
-//! `mstsc` reads to sign in without asking (see `windows`).
+//! `mstsc` reads to sign in without asking (see `windows`), and notices when Windows saved
+//! new credentials there (`RdpEntry`): it cannot read their password, only their user.
 
 use std::collections::BTreeMap;
 
@@ -19,7 +20,8 @@ mod windows;
 pub use macos::SystemVault;
 #[cfg(windows)]
 pub use windows::{
-    RdpLogin, WindowsVault, WindowsVault as SystemVault, forget_rdp_login, store_rdp_login,
+    RdpLogin, WindowsVault, WindowsVault as SystemVault, forget_rdp_login, rdp_entry,
+    store_rdp_login,
 };
 
 /// Every HostCon entry in the credential store starts with this.
@@ -51,6 +53,35 @@ pub enum SecretsError {
     Store(i32),
 }
 
+/// The `TERMSRV/<host>` entry at one moment, without its password: enough to see whether
+/// Windows saved new credentials for the host («Memorizza credenziali») during a session.
+/// Windows never lets a program read the password of such an entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RdpEntry {
+    pub user: String,
+    /// When it was last written, as Windows counts time.
+    pub written: u64,
+    /// HostCon's own short-lived entry, removed when the session ends.
+    pub hostcon: bool,
+}
+
+/// The entry Windows saved for the host between `before` and `after`, if it did: a new or
+/// rewritten one that is not HostCon's own.
+pub fn saved_by_windows(before: Option<&RdpEntry>, after: Option<RdpEntry>) -> Option<RdpEntry> {
+    after.filter(|after| !after.hostcon && before != Some(after))
+}
+
+/// The user of a saved entry as a profile writes it: `mstsc` adds `MicrosoftAccount\` to
+/// Microsoft accounts.
+pub fn profile_user(saved: &str) -> String {
+    const PREFIX: &str = "MicrosoftAccount\\";
+    let saved = saved.trim();
+    match saved.get(..PREFIX.len()) {
+        Some(start) if start.eq_ignore_ascii_case(PREFIX) => saved[PREFIX.len()..].to_owned(),
+        _ => saved.to_owned(),
+    }
+}
+
 /// Where profiles live. The real one is `SystemVault`; tests use `MemoryVault`.
 pub trait Vault {
     /// Profiles sorted by name, without passwords.
@@ -60,6 +91,16 @@ pub trait Vault {
     /// Creates or overwrites the profile `profile.name`.
     fn write(&mut self, profile: &Profile, password: &str) -> Result<(), SecretsError>;
     fn delete(&mut self, name: &str) -> Result<(), SecretsError>;
+    /// The `TERMSRV/<address>` entry `mstsc` would use; `None` where there is none, and on
+    /// systems whose RDP client keeps no such entry.
+    fn rdp_entry(&self, _address: &str) -> Result<Option<RdpEntry>, SecretsError> {
+        Ok(None)
+    }
+    /// Removes the `TERMSRV/<address>` entry if it is still `seen`, once a profile holds its
+    /// credentials; a different one stays.
+    fn forget_rdp_entry(&mut self, _address: &str, _seen: &RdpEntry) -> Result<(), SecretsError> {
+        Ok(())
+    }
 }
 
 /// Creates a profile; refuses a name already in use.
@@ -140,6 +181,8 @@ fn exists(vault: &dyn Vault, name: &str) -> Result<bool, SecretsError> {
 pub struct MemoryVault {
     /// Keyed by lowercase name, like the real store.
     entries: BTreeMap<String, (Profile, String)>,
+    /// `TERMSRV/<address>` entries, keyed by address.
+    pub rdp: BTreeMap<String, RdpEntry>,
 }
 
 impl Vault for MemoryVault {
@@ -167,6 +210,17 @@ impl Vault for MemoryVault {
             .remove(&name.to_lowercase())
             .map(|_| ())
             .ok_or(SecretsError::NotFound)
+    }
+
+    fn rdp_entry(&self, address: &str) -> Result<Option<RdpEntry>, SecretsError> {
+        Ok(self.rdp.get(address.trim()).cloned())
+    }
+
+    fn forget_rdp_entry(&mut self, address: &str, seen: &RdpEntry) -> Result<(), SecretsError> {
+        if self.rdp.get(address.trim()) == Some(seen) {
+            self.rdp.remove(address.trim());
+        }
+        Ok(())
     }
 }
 
@@ -247,6 +301,56 @@ mod tests {
         // Changing only the case of the name is a rename of the same entry, not a duplicate.
         update(&mut vault, "Dominio", &profile("DOMINIO", "a"), None).unwrap();
         assert_eq!(vault.password("dominio").unwrap(), "pw");
+    }
+
+    fn entry(user: &str, written: u64, hostcon: bool) -> RdpEntry {
+        RdpEntry {
+            user: user.into(),
+            written,
+            hostcon,
+        }
+    }
+
+    #[test]
+    fn only_an_entry_windows_wrote_during_the_session_counts_as_saved() {
+        let ours = entry("vecchio", 1, true);
+        let saved = entry("nuovo", 2, false);
+        // HostCon's entry replaced by the one «Memorizza credenziali» wrote.
+        assert_eq!(
+            saved_by_windows(Some(&ours), Some(saved.clone())),
+            Some(saved.clone())
+        );
+        // Saved where there was nothing (the embedded control writes no entry of its own).
+        assert_eq!(
+            saved_by_windows(None, Some(saved.clone())),
+            Some(saved.clone())
+        );
+        // An entry saved earlier and left as it was: nothing new.
+        assert_eq!(saved_by_windows(Some(&saved), Some(saved.clone())), None);
+        // The same entry saved again with a new password: new.
+        let again = entry("nuovo", 3, false);
+        assert_eq!(
+            saved_by_windows(Some(&saved), Some(again.clone())),
+            Some(again)
+        );
+        // HostCon's own (another session to the same host rewrote it), or nothing at all.
+        let rewritten = entry("vecchio", 4, true);
+        assert_eq!(saved_by_windows(Some(&ours), Some(rewritten)), None);
+        assert_eq!(saved_by_windows(Some(&ours), None), None);
+    }
+
+    #[test]
+    fn a_microsoft_account_loses_its_prefix_in_the_profile() {
+        assert_eq!(
+            profile_user(r"MicrosoftAccount\a@outlook.it"),
+            "a@outlook.it"
+        );
+        assert_eq!(
+            profile_user(r"microsoftaccount\a@outlook.it"),
+            "a@outlook.it"
+        );
+        assert_eq!(profile_user(r" LAB\admin "), r"LAB\admin");
+        assert_eq!(profile_user("é"), "é");
     }
 
     #[test]

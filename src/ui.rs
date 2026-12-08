@@ -1413,12 +1413,19 @@ fn quick_profile_form(ui: &mut egui::Ui, host: &str, form: &mut QuickProfileForm
 
 fn profile_form(ui: &mut egui::Ui, form: &mut ProfileForm) {
     let editing = form.original.is_some();
-    ui.heading(if editing {
+    ui.heading(if form.refresh.is_some() {
+        text::PROFILE_REFRESH_TITLE
+    } else if editing {
         text::PROFILE_EDIT_TITLE
     } else {
         text::PROFILE_NEW_TITLE
     });
     ui.add_space(6.0);
+    let refreshing = form.refresh.is_some();
+    if let Some(refresh) = &form.refresh {
+        ui.label(text::profile_refresh_intro(&refresh.host));
+        ui.add_space(6.0);
+    }
     egui::Grid::new("profile_form")
         .num_columns(2)
         .spacing(vec2(12.0, 8.0))
@@ -1441,7 +1448,7 @@ fn profile_form(ui: &mut egui::Ui, form: &mut ProfileForm) {
             let mut password = egui::TextEdit::singleline(&mut form.password)
                 .password(true)
                 .desired_width(f32::INFINITY);
-            if editing {
+            if editing && !refreshing {
                 password = password.hint_text(text::PASSWORD_KEEP_HINT);
             }
             ui.add(password).labelled_by(label.id);

@@ -1,6 +1,7 @@
 //! The Windows credential store (Credential Manager) of the current user: the profiles
 //! (`WindowsVault`), and the short-lived `TERMSRV/<host>` entry that `mstsc` reads to sign in
-//! without asking.
+//! without asking, and how that entry looks (`rdp_entry`) to see when Windows saved new
+//! credentials there.
 //!
 //! This module declares `unsafe`: it calls the Win32 credential API.
 #![allow(unsafe_code)]
@@ -13,7 +14,7 @@ use windows::Win32::Security::Credentials::{
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
-use super::{Profile, SecretsError, TARGET_PREFIX, Vault};
+use super::{Profile, RdpEntry, SecretsError, TARGET_PREFIX, Vault};
 
 /// Limit of the credential store for a generic credential blob, in bytes.
 const MAX_PASSWORD_BYTES: usize = 5 * 512;
@@ -129,6 +130,22 @@ impl Vault for WindowsVault {
     fn delete(&mut self, name: &str) -> Result<(), SecretsError> {
         delete_credential(&target(name), CRED_TYPE_GENERIC)
     }
+
+    fn rdp_entry(&self, address: &str) -> Result<Option<RdpEntry>, SecretsError> {
+        rdp_entry(address)
+    }
+
+    fn forget_rdp_entry(&mut self, address: &str, seen: &RdpEntry) -> Result<(), SecretsError> {
+        let target = rdp_target(address);
+        for kind in RDP_KINDS {
+            match read_entry(&target, kind) {
+                Ok(info) if info.rdp_entry() == *seen => delete_credential(&target, kind)?,
+                Ok(_) | Err(SecretsError::NotFound) => {}
+                Err(other) => return Err(other),
+            }
+        }
+        Ok(())
+    }
 }
 
 struct Entry<'a> {
@@ -180,7 +197,8 @@ fn delete_credential(target: &HSTRING, kind: CRED_TYPE) -> Result<(), SecretsErr
     unsafe { CredDeleteW(PCWSTR(target.as_ptr()), kind, None) }.map_err(store_error)
 }
 
-/// Comment and user of an entry; `NotFound` when there is no entry. Never reads the password.
+/// Comment, user, persistence and time of an entry; `NotFound` when there is no entry. Never
+/// reads the password (Windows does not give it for a `TERMSRV/…` entry anyway).
 fn read_entry(target: &HSTRING, kind: CRED_TYPE) -> Result<EntryInfo, SecretsError> {
     let mut credential: *mut CREDENTIALW = std::ptr::null_mut();
     // SAFETY: the out-pointer is valid; on success it points to a credential owned by the
@@ -189,7 +207,7 @@ fn read_entry(target: &HSTRING, kind: CRED_TYPE) -> Result<EntryInfo, SecretsErr
     let _buffer = CredBuffer(credential.cast());
     // SAFETY: `credential` is valid while `_buffer` lives; comment and user, when present,
     // are NUL-terminated strings inside it.
-    let (comment, user) = unsafe {
+    let (comment, user, persist, written) = unsafe {
         let read = |text: PWSTR| {
             if text.is_null() {
                 None
@@ -197,18 +215,61 @@ fn read_entry(target: &HSTRING, kind: CRED_TYPE) -> Result<EntryInfo, SecretsErr
                 text.to_string().ok()
             }
         };
+        let credential = &*credential;
+        let time = credential.LastWritten;
         (
-            (read)((*credential).Comment),
-            (read)((*credential).UserName),
+            (read)(credential.Comment),
+            (read)(credential.UserName),
+            credential.Persist,
+            (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime),
         )
     };
-    Ok(EntryInfo { comment, user })
+    Ok(EntryInfo {
+        comment,
+        user,
+        persist,
+        written,
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct EntryInfo {
     comment: Option<String>,
     user: Option<String>,
+    persist: CRED_PERSIST,
+    written: u64,
+}
+
+impl EntryInfo {
+    /// Written by `store_rdp_login` for one session. Windows rewriting it with «Memorizza
+    /// credenziali» makes it lasting, so it is no longer HostCon's even if the comment stays.
+    fn hostcon(&self) -> bool {
+        self.comment.as_deref() == Some(RDP_COMMENT) && self.persist == CRED_PERSIST_SESSION
+    }
+
+    fn rdp_entry(&self) -> RdpEntry {
+        RdpEntry {
+            user: self.user.clone().unwrap_or_default(),
+            written: self.written,
+            hostcon: self.hostcon(),
+        }
+    }
+}
+
+/// The kinds of `TERMSRV/…` entry `mstsc` reads, the one it writes first.
+const RDP_KINDS: [CRED_TYPE; 2] = [CRED_TYPE_DOMAIN_PASSWORD, CRED_TYPE_GENERIC];
+
+/// The `TERMSRV/<address>` entry `mstsc` would use, without its password.
+pub fn rdp_entry(address: &str) -> Result<Option<RdpEntry>, SecretsError> {
+    let target = rdp_target(address);
+    for kind in RDP_KINDS {
+        match read_entry(&target, kind) {
+            Ok(info) => return Ok(Some(info.rdp_entry())),
+            Err(SecretsError::NotFound) => {}
+            Err(other) => return Err(other),
+        }
+    }
+    Ok(None)
 }
 
 /// `mstsc` saves Microsoft accounts as `MicrosoftAccount\<user>`: same person either way.
@@ -250,13 +311,13 @@ pub fn store_rdp_login(
     replace_saved: bool,
 ) -> Result<RdpLogin, SecretsError> {
     let target = rdp_target(address);
-    for kind in [CRED_TYPE_DOMAIN_PASSWORD, CRED_TYPE_GENERIC] {
+    for kind in RDP_KINDS {
         match read_entry(&target, kind) {
             // The user chose, for this host, that the profile wins: the saved entry goes.
-            Ok(entry) if entry.comment.as_deref() != Some(RDP_COMMENT) && replace_saved => {
+            Ok(entry) if !entry.hostcon() && replace_saved => {
                 delete_credential(&target, kind)?;
             }
-            Ok(entry) if entry.comment.as_deref() != Some(RDP_COMMENT) => {
+            Ok(entry) if !entry.hostcon() => {
                 let same_user = entry.user.is_some_and(|saved| same_user(&saved, user));
                 return Ok(RdpLogin::AlreadySaved { same_user });
             }
@@ -280,9 +341,7 @@ pub fn store_rdp_login(
 pub fn forget_rdp_login(address: &str) -> Result<(), SecretsError> {
     let target = rdp_target(address);
     match read_entry(&target, CRED_TYPE_DOMAIN_PASSWORD) {
-        Ok(entry) if entry.comment.as_deref() == Some(RDP_COMMENT) => {
-            delete_credential(&target, CRED_TYPE_DOMAIN_PASSWORD)
-        }
+        Ok(entry) if entry.hostcon() => delete_credential(&target, CRED_TYPE_DOMAIN_PASSWORD),
         Ok(_) | Err(SecretsError::NotFound) => Ok(()),
         Err(other) => Err(other),
     }
@@ -380,6 +439,48 @@ mod tests {
             read_entry(&target, CRED_TYPE_DOMAIN_PASSWORD),
             Err(SecretsError::NotFound)
         );
+    }
+
+    /// Real credential store, fake host: run by hand with `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "writes to the real Windows credential store"]
+    fn an_entry_saved_by_windows_is_seen_kept_and_removed_only_when_unchanged() {
+        let host = "__hostcon_saved__.invalid";
+        let target = rdp_target(host);
+        let _ = delete_credential(&target, CRED_TYPE_DOMAIN_PASSWORD);
+        assert_eq!(rdp_entry(host).unwrap(), None);
+
+        store_rdp_login(host, "vecchio", "pw", false).unwrap();
+        let before = rdp_entry(host).unwrap().unwrap();
+        assert!(before.hostcon && before.user == "vecchio");
+
+        // What «Memorizza credenziali» does: the same target, lasting, for the new user. Even
+        // keeping HostCon's comment it is no longer HostCon's.
+        write_credential(&Entry {
+            target: &target,
+            kind: CRED_TYPE_DOMAIN_PASSWORD,
+            user: "nuovo",
+            password: "pw2",
+            persist: CRED_PERSIST_LOCAL_MACHINE,
+            comment: Some(RDP_COMMENT),
+        })
+        .unwrap();
+        let after = rdp_entry(host).unwrap();
+        let saved = crate::secrets::saved_by_windows(Some(&before), after).unwrap();
+        assert_eq!(saved.user, "nuovo");
+        forget_rdp_login(host).unwrap();
+        assert_eq!(rdp_entry(host).unwrap(), Some(saved.clone()));
+
+        // Changed again since it was seen: it stays.
+        let mut vault = WindowsVault;
+        let stale = RdpEntry {
+            written: saved.written - 1,
+            ..saved.clone()
+        };
+        vault.forget_rdp_entry(host, &stale).unwrap();
+        assert_eq!(rdp_entry(host).unwrap(), Some(saved.clone()));
+        vault.forget_rdp_entry(host, &saved).unwrap();
+        assert_eq!(rdp_entry(host).unwrap(), None);
     }
 
     /// Talks to the real credential store of the current user: run by hand with
