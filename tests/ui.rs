@@ -703,3 +703,17 @@ fn ctrl_q_never_quits_and_zoom_keys_go_to_the_terminal_in_front() {
     let terminal = harness.state().tabs[0].terminal.as_ref().unwrap();
     assert_eq!(terminal.written(), b"\x11");
 }
+
+#[test]
+fn the_settings_open_the_export_of_everything() {
+    let mut harness = harness(Catalog::default());
+    harness.get_by_label(text::SETTINGS).click();
+    harness.run();
+    harness.get_by_label(text::EXPORT).click();
+    harness.run();
+    assert!(matches!(harness.state().dialog, Some(Dialog::Export(_))));
+    harness.get_by_label(text::EXPORT_TITLE);
+    harness.get_by_label(text::CANCEL).click();
+    harness.run();
+    assert!(harness.state().dialog.is_none());
+}
