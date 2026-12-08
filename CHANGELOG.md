@@ -5,6 +5,7 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 ## Non ancora rilasciato
 
 - Credenziali cambiate: se la password di un profilo non funziona più e nella finestra di Windows ne scrivi una nuova con «Memorizza credenziali», HostCon apre «Aggiorna profilo» con il nuovo utente già scritto. Windows non fa leggere la password ai programmi, quindi va riscritta una volta. Salvato il profilo, la copia di Windows sparisce e le connessioni che usano quel profilo hanno le credenziali nuove. Con «Annulla» non cambia nulla e Desktop remoto continua a usare quelle memorizzate da Windows (#76).
+- Finestre più ordinate: in «Nuova cartella» e «Modifica» la scelta «Bianco e nero / A colori» non copre più le icone, e le finestre (cartella, conferme di eliminazione e le altre) sono alte quanto il loro contenuto invece di lasciare un grande spazio vuoto (#75).
 
 ## 0.3.0 — 2026-12-08
 

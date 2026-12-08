@@ -789,7 +789,9 @@ fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
             }
         };
         ui.add_space(10.0);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        // `Align::Min`: a centred cross axis would take the whole height of the
+        // screen and leave the buttons in the middle of an empty dialog.
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
             if let Some(label) = confirm_label
                 && ui.button(label).clicked()
             {
@@ -1273,34 +1275,37 @@ fn folder_form(ui: &mut egui::Ui, profiles: &[Profile], form: &mut FolderForm) {
             ui.end_row();
 
             ui.label(text::FIELD_ICON);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                if ui
-                    .selectable_label(form.icon.is_none(), text::NO_ICON)
-                    .clicked()
-                {
-                    form.icon = None;
-                }
-                for icon in FolderIcon::ALL {
-                    let glyph = icon_text(ui, Some(icon), form.icon_color, "", Some(16.0));
-                    let response = ui
-                        .selectable_label(form.icon == Some(icon), glyph)
-                        .on_hover_text(text::folder_icon(icon));
-                    if response.clicked() {
-                        form.icon = Some(icon);
+            // One cell for the icons and the colour choice: a grid sizes its rows
+            // from a single line, so a wrapped row of icons would run into the
+            // next row of the grid.
+            ui.vertical(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    if ui
+                        .selectable_label(form.icon.is_none(), text::NO_ICON)
+                        .clicked()
+                    {
+                        form.icon = None;
                     }
+                    for icon in FolderIcon::ALL {
+                        let glyph = icon_text(ui, Some(icon), form.icon_color, "", Some(16.0));
+                        let response = ui
+                            .selectable_label(form.icon == Some(icon), glyph)
+                            .on_hover_text(text::folder_icon(icon));
+                        if response.clicked() {
+                            form.icon = Some(icon);
+                        }
+                    }
+                });
+                if COLOR_ICONS {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut form.icon_color, false, text::ICON_MONO);
+                        ui.selectable_value(&mut form.icon_color, true, text::ICON_COLOR);
+                    });
                 }
             });
             ui.end_row();
-
-            if COLOR_ICONS {
-                ui.label("");
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut form.icon_color, false, text::ICON_MONO);
-                    ui.selectable_value(&mut form.icon_color, true, text::ICON_COLOR);
-                });
-                ui.end_row();
-            }
         });
     form_error(ui, form.error.as_deref());
 }
