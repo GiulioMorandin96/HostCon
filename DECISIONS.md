@@ -144,3 +144,16 @@ Formato: contesto, decisione, conseguenze. Una decisione non si cancella: si sup
 - il Portachiavi con un'app firmata solo «ad hoc», che potrebbe chiedere il permesso a ogni nuova versione;
 - l'apertura del `.rdp` in Windows App;
 - `SSH_ASKPASS` con `/usr/bin/ssh`.
+
+## ADR-0010 — Esportazione di tutto, password comprese, in un file cifrato (2026-12-08)
+
+**Contesto.** Issue #69: per passare a un altro PC (o Mac) Giulio vuole portarsi connessioni, impostazioni e credenziali in un colpo solo. L'ADR-0004 tiene le password fuori dai file e dice che vanno reinserite sul nuovo PC; questo ADR lo precisa senza cambiarne la regola: nessuna password **in chiaro** su file.
+
+**Decisione.**
+- **Un file, cifrato per intero.** «Impostazioni» › «Esporta…» scrive un file `.hostcon` con connessioni, cartelle, impostazioni e tutti i profili dell'archivio credenziali con le loro password. Tutto il contenuto, non solo le password, è cifrato con AES-256-GCM; la chiave viene da PBKDF2-HMAC-SHA256 (600 000 giri, valore OWASP) su una password scelta dall'utente al momento, almeno 8 caratteri, scritta due volte. Sale (16 byte) e nonce (12 byte) sono casuali a ogni esportazione; l'intestazione (`HOSTCON\0`, formato, giri, sale, nonce) è dato associato, quindi ogni modifica al file lo rende illeggibile. Il numero di giri sta nel file, così si può alzare senza cambiare formato.
+- **La password non si salva e non si recupera.** Non finisce in nessun file, archivio o log; senza di essa il file non si apre. Gli errori non riportano mai il contenuto decifrato (un errore di TOML ne citerebbe una riga).
+- **Importazione.** Il file si apre con «Importa…» (o trascinandolo sulla finestra): HostCon chiede la password, mostra cosa aggiungerà e solo alla conferma scrive. Su un HostCon senza connessioni tutto torna com'era, impostazioni comprese; altrimenti le connessioni vanno in una cartella nuova «HostCon importato», le impostazioni restano quelle presenti, e un profilo con lo stesso nome ma credenziali diverse non viene sovrascritto: l'importato prende un nome libero e le connessioni lo seguono.
+- **Dipendenze.** `sha2` (RustCrypto, MIT/Apache-2.0, stessa famiglia di `sha1` già presente, pochi KB) e `getrandom` (già nell'albero tramite `aes-gcm`). Scartati `age` (più pesante, formato altrui) e Argon2 (crate in più per un'operazione rara).
+- **Codice.** Modulo `export`, puro e con test (andata e ritorno, password sbagliata, file alterato, versione più nuova, conflitti di profili); la finestra «Salva» sta in `file_dialog`. Cifratura e decifratura girano su un thread, perché la derivazione della chiave è lenta apposta.
+
+**Conseguenze.** Il file esportato è sicuro quanto la password scelta: chi lo ha in mano può provare password all'infinito, rallentato solo dai giri di PBKDF2. Va trattato come un segreto e cancellato dopo il trasloco; il testo della finestra lo dice. `connections.toml` e `settings.toml` non cambiano.
