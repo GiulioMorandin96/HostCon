@@ -18,7 +18,7 @@ Repository: `GiulioMorandin96/HostCon` (privato). Cartella di lavoro: `D:\HostCo
 ## Convenzioni
 
 - Rust stable, edizione 2024. `cargo fmt` e `cargo clippy -D warnings` puliti prima di ogni commit.
-- Piattaforme: Windows 10/11 a 64 bit e macOS 13+ su Apple Silicon (ADR-0009). Niente codice o astrazioni per altri sistemi. Il codice di un solo sistema sta dietro `#[cfg(windows)]` / `#[cfg(target_os = "macos")]`. Prima della PR, oltre ai controlli qui sotto, serve anche `cargo check --all-targets --target aarch64-apple-darwin`; clippy e test per Mac li esegue la CI.
+- Piattaforme: Windows 10/11 a 64 bit e macOS 13+ su Apple Silicon (ADR-0009). Niente codice o astrazioni per altri sistemi. Il codice di un solo sistema sta dietro `#[cfg(windows)]` / `#[cfg(target_os = "macos")]`. Prima della PR, oltre ai controlli qui sotto, servono anche `cargo check --all-targets --target aarch64-apple-darwin` e `cargo clippy --all-targets --target aarch64-apple-darwin -- -D warnings`; i test per Mac li esegue la CI, solo nelle PR con l'etichetta `macos` (ADR-0012).
 - `model` e `store` non dipendono da egui né dalle API di Windows e hanno test unitari. Il codice `unsafe` e COM sta solo nei moduli che lo dichiarano (`secrets`, `askpass`, `file_dialog`, `session/rdp_embedded` e `session/terminal`), con un commento `// SAFETY:` per ogni blocco.
 - Errori con `thiserror` nei moduli, `anyhow` solo in `main`. Niente `unwrap()`/`expect()` fuori dai test, salvo invarianti spiegate in un commento.
 - Niente runtime asincrono finché un ADR non lo introduce: lavori lunghi su thread, con canali verso l'interfaccia. L'interfaccia non si blocca mai su rete o disco.
@@ -49,6 +49,17 @@ Inoltre:
 - Una scelta di architettura (nuova dipendenza importante, cambio di strada su RDP/SSH, formato dei dati) si scrive in `DECISIONS.md` come ADR breve, nella stessa PR che la applica. Se una scelta già presa sembra sbagliata, scrivi il dubbio e chiedi prima di cambiare rotta.
 - Quello che scopri strada facendo e non riguarda la Issue in corso diventa una Issue nuova, non un'aggiunta alla PR.
 - La memoria di Claude non sostituisce il repository: ciò che serve la prossima volta va in `DECISIONS.md`, `docs/` o in questo file.
+
+## Minuti di GitHub Actions
+
+Il repository è privato e i minuti sono contati: Windows vale 2, macOS 10, ogni job si arrotonda al minuto (ADR-0012). Se ne consumano il meno possibile.
+
+- I controlli si fanno prima in locale: la CI conferma, non è il banco di prova. Un push per PR quando si può; le correzioni si raggruppano in un push solo. Niente `gh run rerun` senza un motivo.
+- L'etichetta `macos` si mette aprendo la PR (`gh pr create --label macos`) solo se tocca codice `#[cfg(target_os = "macos")]`, il codice comune da cui dipende, le dipendenze, oppure è una PR di rilascio. Senza etichetta il job macOS non parte.
+- Una PR di sola documentazione (`.md`, `docs/`) non avvia la CI: si unisce senza controlli.
+- Una PR che tocca `packaging/**` o `release.yml` avvia anche il workflow Release (circa 48 minuti): solo quando serve davvero.
+- Rilasci raggruppati: non un tag per ogni PR, salvo richiesta di Giulio.
+- Prima di aggiungere un job, una matrice o un workflow pianificato si stima quanti minuti costa e lo si scrive nella PR.
 
 ## Cosa NON fare
 
