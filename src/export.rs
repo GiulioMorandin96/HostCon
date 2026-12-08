@@ -1,11 +1,12 @@
-//! Export of everything to one `.hostcon` file, to move HostCon to another computer: the
-//! connections, the settings and the credential profiles with their passwords (ADR-0010).
+//! Export to one `.hostcon` file, to move HostCon to another computer or hand a part of it to
+//! someone: the connections chosen (all of them by default), the settings and the credential
+//! profiles with their passwords (ADR-0010).
 //! The whole file is encrypted with AES-256-GCM, with a key drawn by PBKDF2-HMAC-SHA256 from
 //! a password the user chooses at export time; nothing in it is readable without that
 //! password. `restore` adds what such a file holds to the catalog and the credential store.
 //! It does not pick files, read or write the disk, or decide where the file goes: `app` does.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
@@ -84,20 +85,117 @@ pub fn check_password(password: &str, again: &str) -> Result<(), PasswordProblem
     Ok(())
 }
 
-/// Everything there is to export: the catalog, the settings and every profile of the
-/// credential store with its password.
+/// The folders and hosts chosen for an export. A folder above something chosen goes in the
+/// file anyway (`Catalog::subset`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selection {
+    pub folders: HashSet<Id>,
+    pub hosts: HashSet<Id>,
+}
+
+impl Selection {
+    /// Every folder and host of `catalog`: the starting point.
+    pub fn all(catalog: &Catalog) -> Self {
+        Self {
+            folders: catalog.folders().iter().map(|f| f.id).collect(),
+            hosts: catalog.hosts().iter().map(|h| h.id).collect(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.folders.is_empty() && self.hosts.is_empty()
+    }
+
+    /// Whether every folder and host of `catalog` is chosen.
+    pub fn is_all(&self, catalog: &Catalog) -> bool {
+        catalog
+            .folders()
+            .iter()
+            .all(|f| self.folders.contains(&f.id))
+            && catalog.hosts().iter().all(|h| self.hosts.contains(&h.id))
+    }
+
+    /// Chooses or drops `folder` with everything inside it.
+    pub fn set_folder(&mut self, catalog: &Catalog, folder: Id, chosen: bool) {
+        let inside = catalog.subtree(folder);
+        let hosts = catalog
+            .hosts()
+            .iter()
+            .filter(|h| h.folder.is_some_and(|f| inside.contains(&f)))
+            .map(|h| h.id);
+        if chosen {
+            self.folders.extend(&inside);
+            self.hosts.extend(hosts);
+        } else {
+            self.folders.retain(|f| !inside.contains(f));
+            for host in hosts {
+                self.hosts.remove(&host);
+            }
+        }
+    }
+
+    pub fn set_host(&mut self, host: Id, chosen: bool) {
+        if chosen {
+            self.hosts.insert(host);
+        } else {
+            self.hosts.remove(&host);
+        }
+    }
+
+    /// `Some(true)` when `folder` and everything inside it is chosen, `Some(false)` when
+    /// nothing is, `None` when only a part is.
+    pub fn folder_state(&self, catalog: &Catalog, folder: Id) -> Option<bool> {
+        let inside = catalog.subtree(folder);
+        let mut states = inside.iter().map(|f| self.folders.contains(f)).chain(
+            catalog
+                .hosts()
+                .iter()
+                .filter(|h| h.folder.is_some_and(|f| inside.contains(&f)))
+                .map(|h| self.hosts.contains(&h.id)),
+        );
+        let first = states.next()?;
+        states.all(|s| s == first).then_some(first)
+    }
+}
+
+/// What there is to export of `selection`: that part of the catalog, the settings and the
+/// profiles of the credential store with their passwords. All the profiles when everything
+/// is chosen (a move to another computer); otherwise only those the part names, on its
+/// folders or hosts, so that a part given to someone else carries no other password.
 pub fn collect(
     catalog: &Catalog,
     settings: &Settings,
     vault: &dyn Vault,
+    selection: &Selection,
 ) -> Result<Backup, SecretsError> {
+    let everything = selection.is_all(catalog);
+    let part = if everything {
+        catalog.clone()
+    } else {
+        catalog.subset(&selection.folders, &selection.hosts)
+    };
+    let used: HashSet<String> = part
+        .folders()
+        .iter()
+        .filter_map(|f| f.credential.as_deref())
+        .chain(
+            part.hosts()
+                .iter()
+                .filter(|h| h.protocol.uses_profile())
+                .filter_map(|h| h.credential.as_deref()),
+        )
+        .map(str::to_lowercase)
+        .collect();
     let mut profiles = Vec::new();
     for profile in vault.list()? {
+        if !everything && !used.contains(&profile.name.to_lowercase()) {
+            continue;
+        }
         let password = vault.password(&profile.name)?;
         profiles.push((profile, Secret::new(password)));
     }
     Ok(Backup {
-        catalog: catalog.clone(),
+        catalog: part,
         settings: settings.clone(),
         profiles,
     })
@@ -428,14 +526,14 @@ mod tests {
 
     fn sealed() -> Vec<u8> {
         let (catalog, settings, vault) = sample();
-        let backup = collect(&catalog, &settings, &vault).unwrap();
+        let backup = collect(&catalog, &settings, &vault, &Selection::all(&catalog)).unwrap();
         seal(&backup, "una password lunga", ROUNDS).unwrap()
     }
 
     #[test]
     fn what_is_sealed_opens_with_the_same_password() {
         let (catalog, settings, vault) = sample();
-        let backup = collect(&catalog, &settings, &vault).unwrap();
+        let backup = collect(&catalog, &settings, &vault, &Selection::all(&catalog)).unwrap();
         assert_eq!(backup.profiles.len(), 2);
         let file = seal(&backup, "una password lunga", ROUNDS).unwrap();
         assert!(is_export(&file));
@@ -488,7 +586,7 @@ mod tests {
         let shown = format!("{error} {error:?}");
         assert!(!shown.contains("pw-") && !shown.contains("sbagliata"));
         let (catalog, settings, vault) = sample();
-        let backup = collect(&catalog, &settings, &vault).unwrap();
+        let backup = collect(&catalog, &settings, &vault, &Selection::all(&catalog)).unwrap();
         assert!(!format!("{backup:?}").contains("pw-"));
     }
 
@@ -508,7 +606,7 @@ mod tests {
     #[test]
     fn on_a_new_computer_everything_comes_back_as_it_was() {
         let (catalog, settings, vault) = sample();
-        let backup = collect(&catalog, &settings, &vault).unwrap();
+        let backup = collect(&catalog, &settings, &vault, &Selection::all(&catalog)).unwrap();
         let mut here = Catalog::default();
         let mut new_vault = MemoryVault::default();
         let restored = restore(backup, &mut here, &mut new_vault).unwrap();
@@ -524,7 +622,7 @@ mod tests {
     #[test]
     fn into_a_catalog_in_use_it_goes_in_a_folder_and_keeps_the_settings_here() {
         let (catalog, settings, vault) = sample();
-        let backup = collect(&catalog, &settings, &vault).unwrap();
+        let backup = collect(&catalog, &settings, &vault, &Selection::all(&catalog)).unwrap();
         let mut here = Catalog::default();
         here.add_host(Host::new("Mio", "mio.lab.test", Protocol::Ssh))
             .unwrap();
@@ -550,7 +648,7 @@ mod tests {
     #[test]
     fn a_profile_here_is_reused_or_never_overwritten() {
         let (catalog, settings, vault) = sample();
-        let backup = collect(&catalog, &settings, &vault).unwrap();
+        let backup = collect(&catalog, &settings, &vault, &Selection::all(&catalog)).unwrap();
         let mut here = Catalog::default();
         let mut here_vault = MemoryVault::default();
         // Same as in the file: reused. Same name, other password: kept, the import is renamed.
@@ -564,5 +662,76 @@ mod tests {
         assert_eq!(linux.credential.as_deref(), Some("Root (2)"));
         let office = here.folders().iter().find(|f| f.name == "Ufficio").unwrap();
         assert_eq!(office.credential.as_deref(), Some("admin"));
+    }
+
+    fn folder_id(catalog: &Catalog, name: &str) -> Id {
+        catalog
+            .folders()
+            .iter()
+            .find(|f| f.name == name)
+            .unwrap()
+            .id
+    }
+
+    fn host_id(catalog: &Catalog, name: &str) -> Id {
+        catalog.hosts().iter().find(|h| h.name == name).unwrap().id
+    }
+
+    #[test]
+    fn a_folder_is_chosen_or_dropped_with_everything_inside() {
+        let (catalog, _, _) = sample();
+        let office = folder_id(&catalog, "Ufficio");
+        let servers = folder_id(&catalog, "Server");
+        let mut selection = Selection::all(&catalog);
+        assert!(selection.is_all(&catalog));
+        assert_eq!(selection.folder_state(&catalog, office), Some(true));
+
+        selection.set_folder(&catalog, office, false);
+        assert_eq!(selection.folder_state(&catalog, office), Some(false));
+        assert_eq!(selection.folder_state(&catalog, servers), Some(false));
+        assert_eq!(selection.hosts, HashSet::from([host_id(&catalog, "Linux")]));
+
+        selection.set_folder(&catalog, servers, true);
+        assert_eq!(selection.folder_state(&catalog, office), None);
+        assert_eq!(selection.folder_state(&catalog, servers), Some(true));
+        selection.set_host(host_id(&catalog, "PC"), true);
+        selection.set_host(host_id(&catalog, "Linux"), false);
+        assert!(!selection.is_all(&catalog));
+
+        selection.set_folder(&catalog, office, false);
+        assert!(selection.is_empty());
+    }
+
+    #[test]
+    fn a_part_carries_its_folders_and_only_the_profiles_it_uses() {
+        let (catalog, settings, mut vault) = sample();
+        secrets::create(&mut vault, &profile("Altro", "altro"), "pw-altro").unwrap();
+        // Everything: every profile, used or not.
+        let all = collect(&catalog, &settings, &vault, &Selection::all(&catalog)).unwrap();
+        assert_eq!(all.profiles.len(), 3);
+
+        // Only the DC: its folders come along, and the profile it inherits from «Ufficio».
+        let mut selection = Selection::all(&catalog);
+        selection.set_folder(&catalog, folder_id(&catalog, "Ufficio"), false);
+        selection.set_host(host_id(&catalog, "Linux"), false);
+        selection.set_host(host_id(&catalog, "DC"), true);
+        let part = collect(&catalog, &settings, &vault, &selection).unwrap();
+        let names = |b: &Backup| -> Vec<String> {
+            b.profiles.iter().map(|(p, _)| p.name.clone()).collect()
+        };
+        assert_eq!(names(&part), ["Admin"]);
+        let folders: Vec<_> = part.catalog.folders().iter().map(|f| &f.name).collect();
+        assert_eq!(folders, ["Ufficio", "Server"]);
+        assert_eq!(part.catalog.hosts().len(), 1);
+        part.catalog.validate().unwrap();
+
+        // Only «Linux», at the top level: its own profile and no folder.
+        let mut selection = Selection::all(&catalog);
+        selection.set_folder(&catalog, folder_id(&catalog, "Ufficio"), false);
+        let part = collect(&catalog, &settings, &vault, &selection).unwrap();
+        assert_eq!(names(&part), ["Root"]);
+        assert!(part.catalog.folders().is_empty());
+        let file = seal(&part, "una password lunga", ROUNDS).unwrap();
+        assert_eq!(open(&file, "una password lunga").unwrap(), part);
     }
 }
