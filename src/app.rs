@@ -17,7 +17,7 @@ use crate::settings::{Accent, Settings, Theme};
 
 use crate::model::{Catalog, FolderIcon, Host, Id, Protocol, RdpOptions, SshOptions, WebOptions};
 use crate::preview::Thumbnail;
-use crate::secrets::{self, MemoryVault, Profile, SystemVault, Vault};
+use crate::secrets::{self, MemoryVault, Profile, RdpEntry, SystemVault, Vault};
 use crate::session::embedded::{
     DesktopSize, EmbeddedSession, PixelRect, RdpEvent, desktop_size, ended_by_user,
 };
@@ -68,6 +68,13 @@ pub fn title_with_version() -> String {
     format!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"))
 }
 
+/// An RDP session just started inside the window.
+struct Embedded {
+    session: Box<dyn EmbeddedSession>,
+    /// See `SessionTab::rdp_before`.
+    rdp_before: Option<Option<RdpEntry>>,
+}
+
 /// An open session tab: an RDP session inside the window, or a terminal.
 pub struct SessionTab {
     pub host: Id,
@@ -95,12 +102,16 @@ pub struct SessionTab {
     snap_tries: u32,
     /// On screen at the last frame.
     shown: bool,
+    /// With a profile, the `TERMSRV/<host>` entry as it was when the session started: at
+    /// sign-in, a different one means Windows saved other credentials.
+    rdp_before: Option<Option<RdpEntry>>,
 }
 
 impl SessionTab {
-    fn new(host: &Host, session: Box<dyn EmbeddedSession>) -> Self {
+    fn new(host: &Host, started: Embedded) -> Self {
         Self {
-            session: Some(session),
+            session: Some(started.session),
+            rdp_before: started.rdp_before,
             ..Self::empty(host)
         }
     }
@@ -128,6 +139,7 @@ impl SessionTab {
             snapped: None,
             snap_tries: 0,
             shown: false,
+            rdp_before: None,
         }
     }
 
@@ -303,6 +315,17 @@ pub struct ProfileForm {
     pub user: String,
     pub password: String,
     pub error: Option<String>,
+    /// Opened because Windows saved other credentials for a host: the new password must be
+    /// typed again (Windows does not give it), and the saved copy goes once the profile has it.
+    pub refresh: Option<ProfileRefresh>,
+}
+
+/// The host whose credentials Windows saved, and the entry it saved them in.
+pub struct ProfileRefresh {
+    /// Name of the host, to show.
+    pub host: String,
+    pub address: String,
+    pub entry: RdpEntry,
 }
 
 /// User and password for a connection just created without any profile: saved as a new
@@ -402,6 +425,9 @@ pub struct HostConApp {
     vault: Box<dyn Vault>,
     /// Credential profiles as last read from the vault (never the passwords).
     pub profiles: Vec<Profile>,
+    /// Credentials Windows saved for a host during a session (host, address, entry): each
+    /// opens its profile, one at a time, when no other dialog is open.
+    refreshes: Vec<(Id, String, RdpEntry)>,
     launcher: Box<dyn Launcher>,
     /// Whether the launcher already knows how to wake the interface.
     waker_set: bool,
@@ -657,6 +683,7 @@ impl HostConApp {
             dialog: None,
             vault: Box::new(MemoryVault::default()),
             profiles: Vec::new(),
+            refreshes: Vec::new(),
             launcher: Box::new(Recorder::default()),
             waker_set: false,
             fonts_set: false,
@@ -846,6 +873,7 @@ impl HostConApp {
                     user: String::new(),
                     password: String::new(),
                     error: None,
+                    refresh: None,
                 }));
             }
             Action::EditProfile(name) => {
@@ -856,6 +884,7 @@ impl HostConApp {
                         user: profile.user.clone(),
                         password: String::new(),
                         error: None,
+                        refresh: None,
                     }));
                 }
             }
@@ -1005,8 +1034,8 @@ impl HostConApp {
             return;
         }
         match self.start_embedded(&host) {
-            Ok(session) => {
-                self.tabs.push(SessionTab::new(&host, session));
+            Ok(started) => {
+                self.tabs.push(SessionTab::new(&host, started));
                 self.active = Some(self.tabs.len() - 1);
             }
             Err(error) => {
@@ -1017,20 +1046,29 @@ impl HostConApp {
         }
     }
 
-    fn start_embedded(&mut self, host: &Host) -> Result<Box<dyn EmbeddedSession>, SessionError> {
+    fn start_embedded(&mut self, host: &Host) -> Result<Embedded, SessionError> {
         let login = self.rdp_login(host);
+        // Before the control can show the Windows dialog that saves credentials.
+        let rdp_before = login
+            .is_some()
+            .then(|| self.vault.rdp_entry(&host.address).ok())
+            .flatten();
         let placement = Placement {
             parent: self.parent,
             area: self.session_pixels(),
             pixels_per_point: self.pixels_per_point,
         };
-        self.launcher.embed_rdp(
+        let session = self.launcher.embed_rdp(
             RdpJob {
                 host: host.clone(),
                 login,
             },
             placement,
-        )
+        )?;
+        Ok(Embedded {
+            session,
+            rdp_before,
+        })
     }
 
     /// A new session in the tab of an ended one.
@@ -1064,8 +1102,9 @@ impl HostConApp {
         tab.desktop = None;
         tab.pending = None;
         match started {
-            Ok(session) => {
-                tab.session = Some(session);
+            Ok(started) => {
+                tab.session = Some(started.session);
+                tab.rdp_before = started.rdp_before;
                 tab.ended = None;
             }
             Err(error) => tab.ended = Some(text::session_failed(&host.name, &error)),
@@ -1085,6 +1124,7 @@ impl HostConApp {
     /// user ended closes its tab; one ended by a problem leaves the tab with the reason.
     fn collect_session_events(&mut self) {
         let mut finished = Vec::new();
+        let mut signed_in = Vec::new();
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             // A program that ended well (`exit` on the host) closes its tab, as in Windows
             // Terminal; otherwise the tab keeps its last output and says how it ended.
@@ -1108,6 +1148,9 @@ impl HostConApp {
                         tab.snap_at = Some(Instant::now() + SNAPSHOT_DELAY);
                         tab.snapped = None;
                         tab.snap_tries = 0;
+                        if let Some(before) = tab.rdp_before.take() {
+                            signed_in.push((tab.host, before));
+                        }
                     }
                     RdpEvent::Disconnected { reason, extended } => {
                         tab.signed_in = false;
@@ -1132,6 +1175,18 @@ impl HostConApp {
         }
         for index in finished.into_iter().rev() {
             self.close_tab(index);
+        }
+        // Signed in: any credentials typed in the Windows dialog worked, and are saved now
+        // if the user asked.
+        for (host, before) in signed_in {
+            let Some(address) = self.find_host(host).map(|h| h.address.clone()) else {
+                continue;
+            };
+            if let Ok(after) = self.vault.rdp_entry(&address)
+                && let Some(entry) = secrets::saved_by_windows(before.as_ref(), after)
+            {
+                self.refreshes.push((host, address, entry));
+            }
         }
     }
 
@@ -1405,10 +1460,55 @@ impl HostConApp {
     /// Picks up what the session threads had to say.
     fn collect_notices(&mut self) {
         for notice in self.launcher.notices() {
-            self.show_error(match notice {
-                Notice::Failed { host, error } => text::session_failed(&host, &error),
-                Notice::AlreadySaved { host } => text::credentials_already_saved(&host),
-            });
+            match notice {
+                Notice::Failed { host, error } => {
+                    self.show_error(text::session_failed(&host, &error));
+                }
+                Notice::AlreadySaved { host } => {
+                    self.show_error(text::credentials_already_saved(&host));
+                }
+                Notice::SavedByWindows {
+                    host,
+                    address,
+                    entry,
+                } => self.refreshes.push((host, address, entry)),
+            }
+        }
+    }
+
+    /// Opens the profile of a host whose credentials Windows saved, to bring it up to date:
+    /// the new user is already there, the password must be typed again. Waits for any other
+    /// dialog to close.
+    fn offer_refresh(&mut self) {
+        while self.dialog.is_none() && !self.refreshes.is_empty() {
+            let (host, address, entry) = self.refreshes.remove(0);
+            let Some(name) = self.find_host(host).map(|h| h.name.clone()) else {
+                continue;
+            };
+            let Some(profile) = self.catalog.effective_credential(host).and_then(|wanted| {
+                self.profiles
+                    .iter()
+                    .find(|p| p.name.to_lowercase() == wanted.to_lowercase())
+            }) else {
+                continue;
+            };
+            let saved = secrets::profile_user(&entry.user);
+            self.dialog = Some(Dialog::Profile(ProfileForm {
+                original: Some(profile.name.clone()),
+                name: profile.name.clone(),
+                user: if saved.is_empty() {
+                    profile.user.clone()
+                } else {
+                    saved
+                },
+                password: String::new(),
+                error: None,
+                refresh: Some(ProfileRefresh {
+                    host: name,
+                    address,
+                    entry,
+                }),
+            }));
         }
     }
 
@@ -1556,6 +1656,12 @@ impl HostConApp {
                     name: form.name.trim().to_owned(),
                     user: form.user.clone(),
                 };
+                // Keeping the old password would keep the credentials that no longer work.
+                if form.refresh.is_some() && form.password.is_empty() {
+                    form.error = Some(text::PROFILE_REFRESH_PASSWORD.to_owned());
+                    self.dialog = Some(Dialog::Profile(form));
+                    return;
+                }
                 let result = match &form.original {
                     Some(old) => {
                         secrets::update(self.vault.as_mut(), old, &profile, Some(&form.password))
@@ -1571,7 +1677,23 @@ impl HostConApp {
                             self.persist();
                         }
                         self.refresh_profiles();
-                        self.dialog = Some(Dialog::Profiles);
+                        match form.refresh {
+                            // The profile has the credentials now: Windows' copy would only
+                            // get old the next time they change.
+                            Some(refresh) => {
+                                match self
+                                    .vault
+                                    .forget_rdp_entry(&refresh.address, &refresh.entry)
+                                {
+                                    Ok(()) => self.show_info(text::profile_refreshed(
+                                        &profile.name,
+                                        &refresh.host,
+                                    )),
+                                    Err(error) => self.show_error(text::secrets_error(&error)),
+                                }
+                            }
+                            None => self.dialog = Some(Dialog::Profiles),
+                        }
                     }
                     Err(error) => {
                         form.error = Some(text::secrets_error(&error));
@@ -1931,6 +2053,7 @@ impl HostConApp {
         self.collect_update();
         self.collect_notices();
         self.collect_session_events();
+        self.offer_refresh();
         for action in ui::draw(self, root) {
             self.apply(action);
         }
@@ -2137,6 +2260,150 @@ mod tests {
     fn tick(app: &mut HostConApp) {
         app.collect_session_events();
         app.place_sessions(&egui::Context::default());
+    }
+
+    /// A `MemoryVault` the test can still reach once the app has it.
+    #[derive(Clone, Default)]
+    struct SharedVault(Arc<Mutex<MemoryVault>>);
+
+    impl Vault for SharedVault {
+        fn list(&self) -> Result<Vec<Profile>, secrets::SecretsError> {
+            self.0.lock().unwrap().list()
+        }
+        fn password(&self, name: &str) -> Result<String, secrets::SecretsError> {
+            self.0.lock().unwrap().password(name)
+        }
+        fn write(
+            &mut self,
+            profile: &Profile,
+            password: &str,
+        ) -> Result<(), secrets::SecretsError> {
+            self.0.lock().unwrap().write(profile, password)
+        }
+        fn delete(&mut self, name: &str) -> Result<(), secrets::SecretsError> {
+            self.0.lock().unwrap().delete(name)
+        }
+        fn rdp_entry(&self, address: &str) -> Result<Option<RdpEntry>, secrets::SecretsError> {
+            self.0.lock().unwrap().rdp_entry(address)
+        }
+        fn forget_rdp_entry(
+            &mut self,
+            address: &str,
+            seen: &RdpEntry,
+        ) -> Result<(), secrets::SecretsError> {
+            self.0.lock().unwrap().forget_rdp_entry(address, seen)
+        }
+    }
+
+    #[test]
+    fn credentials_saved_by_windows_update_the_profile_once_the_password_is_typed() {
+        let vault = SharedVault::default();
+        let admin = Profile {
+            name: "Admin".into(),
+            user: "vecchio".into(),
+        };
+        secrets::create(&mut vault.clone(), &admin, "scaduta").unwrap();
+        let scripted = Scripted::default();
+        let mut app = app()
+            .with_vault(Box::new(vault.clone()))
+            .with_launcher(Box::new(scripted.clone()));
+        let mut host = Host::new("srv", "srv.lab.test", Protocol::Rdp);
+        host.credential = Some("Admin".into());
+        let id = app.catalog.add_host(host).unwrap();
+        app.apply(Action::OpenHost(id));
+
+        // The old password fails; the user types new credentials in the Windows dialog and
+        // chooses «Memorizza credenziali».
+        let saved = RdpEntry {
+            user: r"MicrosoftAccount\nuovo@lab.test".into(),
+            written: 7,
+            hostcon: false,
+        };
+        let rdp = |vault: &SharedVault| vault.0.lock().unwrap().rdp.clone();
+        vault
+            .0
+            .lock()
+            .unwrap()
+            .rdp
+            .insert("srv.lab.test".into(), saved.clone());
+        scripted.send(RdpEvent::LoginComplete);
+        tick(&mut app);
+        app.offer_refresh();
+
+        let Some(Dialog::Profile(form)) = &app.dialog else {
+            panic!("no profile dialog");
+        };
+        assert_eq!(form.original.as_deref(), Some("Admin"));
+        assert_eq!(form.user, "nuovo@lab.test");
+        assert_eq!(form.refresh.as_ref().unwrap().host, "srv");
+
+        // The old password cannot stay.
+        app.apply(Action::ConfirmDialog);
+        let Some(Dialog::Profile(form)) = &mut app.dialog else {
+            panic!("the dialog closed without a password");
+        };
+        assert!(form.error.is_some());
+        form.password = "nuova".into();
+        app.apply(Action::ConfirmDialog);
+
+        assert!(app.dialog.is_none());
+        assert_eq!(vault.password("Admin").unwrap(), "nuova");
+        assert_eq!(app.profiles[0].user, "nuovo@lab.test");
+        // The profile has them now: Windows' copy is gone.
+        assert!(rdp(&vault).is_empty());
+
+        // Signing in again with nothing new saved asks nothing.
+        scripted.send(RdpEvent::Disconnected {
+            reason: 264,
+            extended: 0,
+        });
+        tick(&mut app);
+        app.apply(Action::Reconnect(0));
+        scripted.send(RdpEvent::LoginComplete);
+        tick(&mut app);
+        app.offer_refresh();
+        assert!(app.dialog.is_none());
+    }
+
+    #[test]
+    fn credentials_saved_by_windows_wait_for_an_open_dialog_and_a_cancel_keeps_them() {
+        let vault = SharedVault::default();
+        let admin = Profile {
+            name: "Admin".into(),
+            user: "vecchio".into(),
+        };
+        secrets::create(&mut vault.clone(), &admin, "scaduta").unwrap();
+        let mut app = app().with_vault(Box::new(vault.clone()));
+        let mut host = Host::new("srv", "srv.lab.test", Protocol::Rdp);
+        host.credential = Some("Admin".into());
+        let id = app.catalog.add_host(host).unwrap();
+        let saved = RdpEntry {
+            user: "nuovo".into(),
+            written: 7,
+            hostcon: false,
+        };
+        vault
+            .0
+            .lock()
+            .unwrap()
+            .rdp
+            .insert("srv.lab.test".into(), saved.clone());
+
+        app.apply(Action::ShowProfiles);
+        app.refreshes
+            .push((id, "srv.lab.test".into(), saved.clone()));
+        app.offer_refresh();
+        assert!(matches!(app.dialog, Some(Dialog::Profiles)));
+        app.apply(Action::CancelDialog);
+        app.offer_refresh();
+        assert!(matches!(&app.dialog, Some(Dialog::Profile(f)) if f.refresh.is_some()));
+
+        app.apply(Action::CancelDialog);
+        assert_eq!(vault.password("Admin").unwrap(), "scaduta");
+        assert_eq!(
+            vault.0.lock().unwrap().rdp.get("srv.lab.test"),
+            Some(&saved)
+        );
     }
 
     #[test]

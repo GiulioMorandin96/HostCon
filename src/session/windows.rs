@@ -27,6 +27,8 @@ pub(super) fn run_rdp(job: RdpJob, file: &Path) -> Vec<Notice> {
     let address = job.host.address.clone();
     let mut written = false;
     let mut user = None;
+    // Only with a profile: without one there is nothing in HostCon to bring up to date.
+    let mut before = None;
     if let Some(login) = job.login {
         let replace_saved = job.host.rdp.replace_saved;
         match secrets::store_rdp_login(&address, &login.user, &login.password, replace_saved) {
@@ -41,6 +43,8 @@ pub(super) fn run_rdp(job: RdpJob, file: &Path) -> Vec<Notice> {
             Err(error) => fail(&mut notices, error.into()),
         }
         user = Some(login.user);
+        // How the entry looks now, to see whether Windows saves other credentials in it.
+        before = secrets::rdp_entry(&address).ok();
     }
 
     let text = rdp_file::rdp_file(&job.host, user.as_deref());
@@ -63,6 +67,17 @@ pub(super) fn run_rdp(job: RdpJob, file: &Path) -> Vec<Notice> {
     }
 
     let _ = std::fs::remove_file(file);
+    // Before removing HostCon's entry: one Windows saved instead is never removed here.
+    if let Some(before) = before
+        && let Ok(after) = secrets::rdp_entry(&address)
+        && let Some(entry) = secrets::saved_by_windows(before.as_ref(), after)
+    {
+        notices.push(Notice::SavedByWindows {
+            host: job.host.id,
+            address: address.clone(),
+            entry,
+        });
+    }
     if written && let Err(error) = secrets::forget_rdp_login(&address) {
         fail(&mut notices, error.into());
     }

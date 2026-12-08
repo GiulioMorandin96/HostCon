@@ -4,6 +4,8 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+- Credenziali cambiate: se la password di un profilo non funziona più e nella finestra di Windows ne scrivi una nuova con «Memorizza credenziali», HostCon apre «Aggiorna profilo» con il nuovo utente già scritto. Windows non fa leggere la password ai programmi, quindi va riscritta una volta. Salvato il profilo, la copia di Windows sparisce e le connessioni che usano quel profilo hanno le credenziali nuove. Con «Annulla» non cambia nulla e Desktop remoto continua a usare quelle memorizzate da Windows (#76).
+
 ## 0.3.0 — 2026-12-08
 
 - Trasloco su un altro computer: «Impostazioni» › «Esporta…» salva in un solo file `.hostcon` connessioni, cartelle, impostazioni e profili di credenziali **con le password**, tutto cifrato con una password che scegli tu (almeno 8 caratteri). Sull'altro PC o Mac si apre con «Importa…» (o trascinandolo sulla finestra), si scrive la password e si conferma: se HostCon è vuoto torna tutto com'era, altrimenti le connessioni arrivano nella cartella «HostCon importato» e i profili già presenti non vengono sovrascritti. Senza la password il file non si apre e non si recupera (#69).

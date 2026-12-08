@@ -30,8 +30,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use crate::askpass;
-use crate::model::Host;
-use crate::secrets::SecretsError;
+use crate::model::{Host, Id};
+use crate::secrets::{RdpEntry, SecretsError};
 use embedded::{EmbeddedSession, Idle, PixelRect};
 use ssh_command::BadValue;
 use terminal::{GridSize, Terminal};
@@ -167,6 +167,14 @@ pub enum Notice {
     /// Windows already had saved credentials for the host: `mstsc` uses those.
     AlreadySaved {
         host: String,
+    },
+    /// During the session the user typed other credentials in the Windows dialog and chose
+    /// «Memorizza credenziali»: Windows keeps them in `entry`, the profile still has the old
+    /// ones.
+    SavedByWindows {
+        host: Id,
+        address: String,
+        entry: RdpEntry,
     },
 }
 

@@ -91,6 +91,22 @@ pub const FIELD_USER: &str = "Utente";
 pub const USER_HINT: &str = "utente oppure DOMINIO\\utente";
 pub const FIELD_PASSWORD: &str = "Password";
 pub const PASSWORD_KEEP_HINT: &str = "vuota = resta quella salvata";
+pub const PROFILE_REFRESH_TITLE: &str = "Aggiorna profilo";
+pub const PROFILE_REFRESH_PASSWORD: &str =
+    "Scrivi la nuova password: quella del profilo non funziona più.";
+
+/// Windows saved new credentials for `host` and does not let HostCon read the password.
+pub fn profile_refresh_intro(host: &str) -> String {
+    format!(
+        "Per «{host}» hai inserito nuove credenziali nella finestra di Windows e le hai memorizzate. Windows non fa leggere la password a HostCon: scrivila di nuovo qui per aggiornare il profilo. Vale per tutte le connessioni che lo usano."
+    )
+}
+
+pub fn profile_refreshed(profile: &str, host: &str) -> String {
+    format!(
+        "Profilo «{profile}» aggiornato: da ora «{host}» usa queste credenziali e non più quelle memorizzate da Windows."
+    )
+}
 pub const INHERIT_CREDENTIAL: &str = "(dalla cartella)";
 pub const NO_CREDENTIAL: &str = "(nessuno)";
 
