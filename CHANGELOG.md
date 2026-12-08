@@ -4,6 +4,8 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+- Tasto Windows sulla macchina remota: con una sessione Desktop remoto in primo piano, il tasto Windows apre il menu Start della macchina remota invece di quello del tuo PC; lo stesso vale per Alt+Tab, Win+E e le altre combinazioni di sistema, anche in una finestra e non più solo a schermo intero. Per usarle sul tuo PC basta cliccare fuori dalla sessione, nell'interfaccia di HostCon. Ctrl+Alt+Canc resta locale, come in Windows (#85).
+
 ## 0.3.5 — 2026-12-08
 
 - Credenziali cambiate: se la password di un profilo non funziona più e nella finestra di Windows ne scrivi una nuova con «Memorizza credenziali», HostCon apre «Aggiorna profilo» con il nuovo utente già scritto. Windows non fa leggere la password ai programmi, quindi va riscritta una volta. Salvato il profilo, la copia di Windows sparisce e le connessioni che usano quel profilo hanno le credenziali nuove. Con «Annulla» non cambia nulla e Desktop remoto continua a usare quelle memorizzate da Windows (#76).
