@@ -11,7 +11,7 @@ use crate::app::{
     Action, Dialog, ExportForm, FolderForm, HostConApp, HostForm, MessageKind, ProfileForm,
     QuickProfileForm, SettingsForm, UnlockForm, UpdateState, title_with_version,
 };
-use crate::export::Backup;
+use crate::export::{self, Backup};
 use crate::import::{Plan, Source};
 use crate::model::{Catalog, FolderIcon, Host, Id, Protocol};
 use crate::reachability::Reach;
@@ -801,7 +801,7 @@ fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
                 (!plan.hosts.is_empty()).then_some(text::IMPORT_CONFIRM)
             }
             Dialog::Export(form) => {
-                export_form(ui, form);
+                export_form(ui, catalog, form);
                 Some(text::EXPORT_CONFIRM)
             }
             Dialog::Unlock(form) => {
@@ -1490,11 +1490,32 @@ fn form_error(ui: &mut egui::Ui, error: Option<&str>) {
     }
 }
 
-/// The password that will protect an export, typed twice.
-fn export_form(ui: &mut egui::Ui, form: &mut ExportForm) {
+/// What goes in an export (everything, unless chosen otherwise) and the password that will
+/// protect it, typed twice.
+fn export_form(ui: &mut egui::Ui, catalog: &Catalog, form: &mut ExportForm) {
     ui.heading(text::EXPORT_TITLE);
     ui.add_space(6.0);
     ui.label(text::EXPORT_EXPLAIN);
+    ui.add_space(6.0);
+    let selection = &mut form.selection;
+    let total = catalog.hosts().len();
+    let chosen = catalog
+        .hosts()
+        .iter()
+        .filter(|h| selection.hosts.contains(&h.id))
+        .count();
+    let all = selection.is_all(catalog);
+    // Closed at first: whoever exports everything has nothing to look at.
+    egui::CollapsingHeader::new(text::export_what(chosen, total, all))
+        .id_salt("export_what")
+        .show(ui, |ui| {
+            ui.weak(text::EXPORT_PART_NOTE);
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| export_branch(ui, catalog, selection, None, 0));
+        });
     ui.add_space(6.0);
     egui::Grid::new("export_form")
         .num_columns(2)
@@ -1519,6 +1540,44 @@ fn export_form(ui: &mut egui::Ui, form: &mut ExportForm) {
             ui.end_row();
         });
     form_error(ui, form.error.as_deref());
+}
+
+/// The folders inside `parent`, each with what it holds below it, then its hosts: one
+/// checkbox each, sorted by name. A folder chosen only in part shows it.
+fn export_branch(
+    ui: &mut egui::Ui,
+    catalog: &Catalog,
+    selection: &mut export::Selection,
+    parent: Option<Id>,
+    depth: usize,
+) {
+    // Bounded: even a corrupted parent chain cannot recurse forever.
+    if depth > catalog.folders().len() {
+        return;
+    }
+    let mut folders: Vec<_> = catalog.folders_in(parent).collect();
+    folders.sort_by_key(|f| f.name.to_lowercase());
+    for folder in folders {
+        let state = selection.folder_state(catalog, folder.id);
+        // A click on a folder chosen in part chooses all of it.
+        let mut checked = state == Some(true);
+        let label = icon_text(ui, folder.icon, folder.icon_color, &folder.name, None);
+        let checkbox = egui::Checkbox::new(&mut checked, label).indeterminate(state.is_none());
+        if ui.add(checkbox).changed() {
+            selection.set_folder(catalog, folder.id, checked);
+        }
+        ui.indent(("export_folder", folder.id), |ui| {
+            export_branch(ui, catalog, selection, Some(folder.id), depth + 1);
+        });
+    }
+    let mut hosts: Vec<_> = catalog.hosts_in(parent).collect();
+    hosts.sort_by_key(|h| h.name.to_lowercase());
+    for host in hosts {
+        let mut checked = selection.hosts.contains(&host.id);
+        if ui.checkbox(&mut checked, &host.name).changed() {
+            selection.set_host(host.id, checked);
+        }
+    }
 }
 
 /// The password of a HostCon export picked for import.

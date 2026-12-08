@@ -766,3 +766,33 @@ fn the_settings_open_the_export_of_everything() {
     harness.run();
     assert!(harness.state().dialog.is_none());
 }
+
+#[test]
+fn the_export_lets_a_folder_be_left_out() {
+    let mut catalog = Catalog::default();
+    let archive = catalog.add_folder("Archivio", None).unwrap();
+    let mut old = Host::new("vecchio", "old.lab.test", Protocol::Rdp);
+    old.folder = Some(archive);
+    catalog.add_host(old).unwrap();
+    let kept = catalog
+        .add_host(Host::new("nuovo", "new.lab.test", Protocol::Ssh))
+        .unwrap();
+    let mut harness = harness(catalog);
+    harness.get_by_label(text::SETTINGS).click();
+    harness.run();
+    harness.get_by_label(text::EXPORT).click();
+    harness.run();
+    // Closed at first, saying that everything goes.
+    harness.get_by_label(&text::export_what(2, 2, true)).click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::CheckBox, "Archivio")
+        .click();
+    harness.run();
+    harness.get_by_label(&text::export_what(1, 2, false));
+    let Some(Dialog::Export(form)) = &harness.state().dialog else {
+        panic!("export dialog closed");
+    };
+    assert!(form.selection.folders.is_empty());
+    assert_eq!(form.selection.hosts, [kept].into());
+}

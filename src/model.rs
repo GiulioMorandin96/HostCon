@@ -677,6 +677,47 @@ impl Catalog {
         }
     }
 
+    /// A copy with only the hosts in `hosts` and the folders in `folders`, plus every folder
+    /// above one of them, so that the tree and the inherited profiles stay as they are. Ids
+    /// and order are kept.
+    pub fn subset(&self, folders: &HashSet<Id>, hosts: &HashSet<Id>) -> Catalog {
+        let mut keep: HashSet<Id> = HashSet::new();
+        let starts = self
+            .hosts
+            .iter()
+            .filter(|h| hosts.contains(&h.id))
+            .map(|h| h.folder)
+            .chain(folders.iter().map(|f| Some(*f)));
+        for start in starts {
+            let mut current = start;
+            // Bounded walk: even a corrupted parent chain cannot loop forever.
+            for _ in 0..=self.folders.len() {
+                let Some(folder) = current.and_then(|id| self.folder(id)) else {
+                    break;
+                };
+                if !keep.insert(folder.id) {
+                    break;
+                }
+                current = folder.parent;
+            }
+        }
+        Catalog {
+            version: self.version,
+            folders: self
+                .folders
+                .iter()
+                .filter(|f| keep.contains(&f.id))
+                .cloned()
+                .collect(),
+            hosts: self
+                .hosts
+                .iter()
+                .filter(|h| hosts.contains(&h.id))
+                .cloned()
+                .collect(),
+        }
+    }
+
     fn next_id(&self) -> Id {
         let folders = self.folders.iter().map(|f| f.id);
         let hosts = self.hosts.iter().map(|h| h.id);
@@ -750,6 +791,29 @@ mod tests {
         let (catalog, clients, rossi, dc) = sample();
         assert_eq!([clients, rossi, dc], [1, 2, 3]);
         assert_eq!(catalog.validate(), Ok(()));
+    }
+
+    #[test]
+    fn a_subset_keeps_the_folders_above_what_it_holds() {
+        let (mut catalog, clients, rossi, dc) = sample();
+        let other = catalog.add_folder("Altro", None).unwrap();
+        let loose = catalog
+            .add_host(Host::new("loose", "10.0.0.9", Protocol::Ssh))
+            .unwrap();
+        let part = catalog.subset(&HashSet::new(), &HashSet::from([dc]));
+        assert_eq!(
+            part.folders().iter().map(|f| f.id).collect::<Vec<_>>(),
+            [clients, rossi]
+        );
+        assert_eq!(part.hosts().iter().map(|h| h.id).collect::<Vec<_>>(), [dc]);
+        assert_eq!(part.validate(), Ok(()));
+        // An empty folder chosen on its own goes too; what is not chosen does not.
+        let part = catalog.subset(&HashSet::from([other]), &HashSet::new());
+        assert_eq!(part.folders().len(), 1);
+        assert!(part.hosts().is_empty());
+        let all_ids = catalog.folders().iter().map(|f| f.id).collect();
+        let all_hosts = HashSet::from([dc, loose]);
+        assert_eq!(catalog.subset(&all_ids, &all_hosts), catalog);
     }
 
     #[test]

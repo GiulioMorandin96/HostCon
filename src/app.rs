@@ -288,10 +288,10 @@ pub struct FolderForm {
     pub error: Option<String>,
 }
 
-/// The password that will protect an export, typed twice. It stays here only while the
-/// dialog is open.
-#[derive(Default)]
+/// The password that will protect an export, typed twice, and what goes in it. The password
+/// stays here only while the dialog is open.
 pub struct ExportForm {
+    pub selection: export::Selection,
     pub password: String,
     pub again: String,
     pub error: Option<String>,
@@ -906,7 +906,14 @@ impl HostConApp {
                 });
             }
             Action::ImportFiles(paths) => self.start_import(move || paths),
-            Action::Export => self.dialog = Some(Dialog::Export(ExportForm::default())),
+            Action::Export => {
+                self.dialog = Some(Dialog::Export(ExportForm {
+                    selection: export::Selection::all(&self.catalog),
+                    password: String::new(),
+                    again: String::new(),
+                    error: None,
+                }));
+            }
             Action::DismissNotice => self.message = None,
             Action::CheckUpdates => {
                 let check = self.check_update;
@@ -1923,15 +1930,26 @@ impl HostConApp {
         }
     }
 
-    /// Checks the password, reads every profile from the credential store, then asks where
-    /// to write and encrypts on a thread of its own (the key derivation is slow on purpose).
+    /// Checks the choice and the password, reads the profiles from the credential store, then
+    /// asks where to write and encrypts on a thread of its own (the key derivation is slow on
+    /// purpose).
     fn start_export(&mut self, mut form: ExportForm) {
+        if form.selection.is_empty() {
+            form.error = Some(text::EXPORT_NOTHING.to_owned());
+            self.dialog = Some(Dialog::Export(form));
+            return;
+        }
         if let Err(problem) = export::check_password(&form.password, &form.again) {
             form.error = Some(text::export_password_problem(problem));
             self.dialog = Some(Dialog::Export(form));
             return;
         }
-        let backup = match export::collect(&self.catalog, &self.settings, self.vault.as_ref()) {
+        let backup = match export::collect(
+            &self.catalog,
+            &self.settings,
+            self.vault.as_ref(),
+            &form.selection,
+        ) {
             Ok(backup) => backup,
             Err(error) => {
                 form.error = Some(text::secrets_error(&error));
@@ -3113,6 +3131,28 @@ mod tests {
     }
 
     #[test]
+    fn an_export_with_nothing_chosen_does_not_start() {
+        let mut app = app();
+        app.catalog
+            .add_host(Host::new("srv", "srv.lab.test", Protocol::Ssh))
+            .unwrap();
+        app.apply(Action::Export);
+        let Some(Dialog::Export(form)) = &mut app.dialog else {
+            panic!("no export dialog");
+        };
+        assert!(form.selection.is_all(&app.catalog));
+        form.selection.hosts.clear();
+        form.password = "password lunga".into();
+        form.again = "password lunga".into();
+        app.apply(Action::ConfirmDialog);
+        let Some(Dialog::Export(form)) = &app.dialog else {
+            panic!("export dialog closed");
+        };
+        assert_eq!(form.error.as_deref(), Some(text::EXPORT_NOTHING));
+        assert!(!app.importing());
+    }
+
+    #[test]
     fn a_dropped_export_asks_its_password_then_restores_everything() {
         // An export made on "another computer": one profile, one host that uses it.
         let mut other = Catalog::default();
@@ -3127,7 +3167,13 @@ mod tests {
         secrets::create(&mut other_vault, &admin, "pw-admin").unwrap();
         let mut settings = Settings::default();
         settings.theme = Theme::Light;
-        let backup = export::collect(&other, &settings, &other_vault).unwrap();
+        let backup = export::collect(
+            &other,
+            &settings,
+            &other_vault,
+            &export::Selection::all(&other),
+        )
+        .unwrap();
         let bytes = export::seal(&backup, "password lunga", 1_000).unwrap();
         let dir = std::env::temp_dir().join(format!("hostcon-export-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

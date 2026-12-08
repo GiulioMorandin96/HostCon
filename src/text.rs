@@ -198,8 +198,21 @@ pub fn import_done(summary: &crate::import::Summary) -> String {
 
 pub const EXPORT: &str = "Esporta…";
 pub const EXPORT_CONFIRM: &str = "Esporta";
-pub const EXPORT_TITLE: &str = "Esporta tutto";
-pub const EXPORT_HINT: &str = "Tutto, password comprese, in un file cifrato per un altro PC.";
+pub const EXPORT_TITLE: &str = "Esporta connessioni";
+pub const EXPORT_HINT: &str =
+    "Tutto o una parte, password comprese, in un file cifrato per un altro PC.";
+pub const EXPORT_NOTHING: &str = "Scegli almeno una cartella o una connessione da esportare.";
+pub const EXPORT_PART_NOTE: &str =
+    "Se non esporti tutto, dei profili vanno solo quelli usati da ciò che scegli.";
+
+/// Header of the section that chooses what goes in an export.
+pub fn export_what(chosen: usize, total: usize, all: bool) -> String {
+    if all {
+        "Cosa esportare: tutto".to_owned()
+    } else {
+        format!("Cosa esportare: {chosen} connessioni su {total}")
+    }
+}
 pub const EXPORT_EXPLAIN: &str = "Il file contiene anche le password dei profili. È cifrato \
      con la password che scegli qui: servirà per importarlo, e senza di essa non si può aprire \
      né recuperare.";
