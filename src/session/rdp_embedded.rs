@@ -249,6 +249,11 @@ impl RdpControl {
             )?;
         }
 
+        // Windows key combinations (Start, Alt+Tab, Win+E…) go to the remote session whenever
+        // the control has the keyboard focus, not only in full screen: 1 = always remote.
+        let secured = IDispatch::try_from(&get(control, "SecuredSettings3")?)?;
+        put(&secured, "KeyboardHookMode", 1i32.into())?;
+
         // [DA VERIFICARE] with a real gateway.
         if let Some(gateway) = host.rdp.gateway.as_deref().filter(|g| !g.trim().is_empty()) {
             let transport = IDispatch::try_from(&get(control, "TransportSettings2")?)?;

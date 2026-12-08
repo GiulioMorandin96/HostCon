@@ -28,6 +28,8 @@ pub fn rdp_file(host: &Host, user: Option<&str>) -> String {
         "redirectclipboard:i:{}",
         u8::from(options.clipboard)
     ));
+    // Windows key combinations go to the remote session, also in a window: 1 = always remote.
+    lines.push("keyboardhook:i:1".to_owned());
     // Only the size of the window changes with it, not the resolution of the session.
     lines.push("smart sizing:i:1".to_owned());
     lines.push("dynamic resolution:i:1".to_owned());
@@ -85,6 +87,7 @@ mod tests {
             "screen mode id:i:2",
             "use multimon:i:0",
             "redirectclipboard:i:1",
+            "keyboardhook:i:1",
             "prompt for credentials:i:0",
             "authentication level:i:2",
             "gatewayusagemethod:i:0",
