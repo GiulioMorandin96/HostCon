@@ -26,7 +26,7 @@ impl Secret {
         Self(value)
     }
 
-    fn expose(&self) -> &str {
+    pub(crate) fn expose(&self) -> &str {
         &self.0
     }
 }
@@ -141,7 +141,9 @@ pub enum ImportError {
     Encrypted { file: String },
     #[error("{file} has no address")]
     NotRdp { file: String },
-    #[error("{file}: only confCons.xml and .rdp files can be imported")]
+    #[error("{file} is not a HostCon export")]
+    NotHostCon { file: String },
+    #[error("{file}: only confCons.xml, .rdp and .hostcon files can be imported")]
     UnknownKind { file: String },
     #[error("nothing to import")]
     Empty,
@@ -328,7 +330,7 @@ fn profile_for(
 }
 
 /// `base`, or `base (2)`, `base (3)`… so that no name in `taken` is repeated (case ignored).
-fn free_name<'a>(base: &str, taken: impl Iterator<Item = &'a str>) -> String {
+pub(crate) fn free_name<'a>(base: &str, taken: impl Iterator<Item = &'a str>) -> String {
     let taken: Vec<String> = taken.map(str::to_lowercase).collect();
     let mut name = base.to_owned();
     let mut n = 2;
