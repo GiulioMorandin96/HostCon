@@ -26,6 +26,8 @@ const CARD_SIZE: egui::Vec2 = vec2(236.0, 207.0);
 const SIDE_WIDTH: f32 = 190.0;
 /// The dot of a host that answered.
 const REACH_UP: Color32 = Color32::from_rgb(0x3a, 0xb0, 0x5c);
+/// The gold of the star on the cards of favorite hosts.
+const FAVORITE_STAR: Color32 = Color32::from_rgb(0xf5, 0xb8, 0x2e);
 
 pub fn draw(app: &mut HostConApp, root: &mut egui::Ui) -> Vec<Action> {
     let mut actions = Vec::new();
@@ -529,14 +531,14 @@ fn card(
             );
         }
     }
-    let rect = text_rect;
     if host.favorite {
-        ui.painter().circle_filled(
-            rect.right_top() + vec2(-12.0, 12.0),
-            3.5,
-            Color32::from_rgb(0xe0, 0xa8, 0x2e),
-        );
+        // A dark disc under the star keeps it readable over any remote desktop.
+        let center = picture.right_top() + vec2(-14.0, 14.0);
+        ui.painter()
+            .circle_filled(center, 10.0, Color32::from_black_alpha(110));
+        paint_star(ui.painter(), center, 7.5, FAVORITE_STAR);
     }
+    let rect = text_rect;
     if let Some(reach) = reach {
         let center = rect.right_bottom() + vec2(-12.0, -12.0);
         match reach {
@@ -578,6 +580,30 @@ fn card(
         actions.push(Action::OpenHost(host.id));
     }
     response.context_menu(|ui| host_menu(ui, catalog, host, actions));
+}
+
+/// A filled five-pointed star: the pentagon in the middle and a triangle for each point, as
+/// egui fills only convex shapes.
+fn paint_star(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: Color32) {
+    let inner = radius * 0.382;
+    let point = |r: f32, step: usize| {
+        let angle = -std::f32::consts::FRAC_PI_2 + step as f32 * std::f32::consts::PI / 5.0;
+        center + vec2(angle.cos(), angle.sin()) * r
+    };
+    let middle: Vec<_> = (0..5).map(|i| point(inner, 2 * i + 1)).collect();
+    for i in 0..5 {
+        let triangle = vec![middle[(i + 4) % 5], point(radius, 2 * i), middle[i]];
+        painter.add(egui::Shape::convex_polygon(
+            triangle,
+            color,
+            egui::Stroke::NONE,
+        ));
+    }
+    painter.add(egui::Shape::convex_polygon(
+        middle,
+        color,
+        egui::Stroke::NONE,
+    ));
 }
 
 fn host_menu(ui: &mut egui::Ui, catalog: &Catalog, host: &Host, actions: &mut Vec<Action>) {

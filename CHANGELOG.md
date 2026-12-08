@@ -5,6 +5,7 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 ## Non ancora rilasciato
 
 - Finestre più ordinate: in «Nuova cartella» e «Modifica» la scelta «Bianco e nero / A colori» non copre più le icone, e le finestre (cartella, conferme di eliminazione e le altre) sono alte quanto il loro contenuto invece di lasciare un grande spazio vuoto (#75).
+- Preferiti a colpo d'occhio: le connessioni tra i preferiti hanno una stellina dorata in alto a destra sull'anteprima della scheda, al posto del pallino giallo di prima (#79).
 
 ## 0.3.0 — 2026-12-08
 
