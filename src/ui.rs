@@ -8,9 +8,10 @@ use eframe::egui::{
 };
 
 use crate::app::{
-    Action, Dialog, FolderForm, HostConApp, HostForm, MessageKind, ProfileForm, QuickProfileForm,
-    SettingsForm, UpdateState, title_with_version,
+    Action, Dialog, ExportForm, FolderForm, HostConApp, HostForm, MessageKind, ProfileForm,
+    QuickProfileForm, SettingsForm, UnlockForm, UpdateState, title_with_version,
 };
+use crate::export::Backup;
 use crate::import::{Plan, Source};
 use crate::model::{Catalog, FolderIcon, Host, Id, Protocol};
 use crate::reachability::Reach;
@@ -773,6 +774,19 @@ fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
                 // Nothing that HostCon can open: only the reasons are left to read.
                 (!plan.hosts.is_empty()).then_some(text::IMPORT_CONFIRM)
             }
+            Dialog::Export(form) => {
+                export_form(ui, form);
+                Some(text::EXPORT_CONFIRM)
+            }
+            Dialog::Unlock(form) => {
+                unlock_form(ui, form);
+                Some(text::UNLOCK_CONFIRM)
+            }
+            Dialog::Restore(backup) => {
+                let empty_here = catalog.hosts().is_empty() && catalog.folders().is_empty();
+                restore_preview(ui, backup, empty_here);
+                Some(text::IMPORT_CONFIRM)
+            }
         };
         ui.add_space(10.0);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -853,6 +867,13 @@ fn settings_form(
             }
         });
     ui.weak(text::SHORTCUTS_NOTE);
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        if ui.button(text::EXPORT).clicked() {
+            actions.push(Action::Export);
+        }
+        ui.add(egui::Label::new(RichText::new(text::EXPORT_HINT).weak()).wrap());
+    });
     ui.add_space(10.0);
     update_row(ui, update, actions);
     if let Some(error) = &form.error {
@@ -1428,5 +1449,83 @@ fn form_error(ui: &mut egui::Ui, error: Option<&str>) {
     if let Some(error) = error {
         ui.add_space(4.0);
         ui.colored_label(ui.visuals().error_fg_color, error);
+    }
+}
+
+/// The password that will protect an export, typed twice.
+fn export_form(ui: &mut egui::Ui, form: &mut ExportForm) {
+    ui.heading(text::EXPORT_TITLE);
+    ui.add_space(6.0);
+    ui.label(text::EXPORT_EXPLAIN);
+    ui.add_space(6.0);
+    egui::Grid::new("export_form")
+        .num_columns(2)
+        .spacing(vec2(12.0, 8.0))
+        .show(ui, |ui| {
+            let label = ui.label(text::FIELD_PASSWORD);
+            ui.add(
+                egui::TextEdit::singleline(&mut form.password)
+                    .password(true)
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(label.id);
+            ui.end_row();
+
+            let label = ui.label(text::EXPORT_PASSWORD_AGAIN);
+            ui.add(
+                egui::TextEdit::singleline(&mut form.again)
+                    .password(true)
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(label.id);
+            ui.end_row();
+        });
+    form_error(ui, form.error.as_deref());
+}
+
+/// The password of a HostCon export picked for import.
+fn unlock_form(ui: &mut egui::Ui, form: &mut UnlockForm) {
+    ui.heading(text::UNLOCK_TITLE);
+    ui.add_space(6.0);
+    ui.label(text::unlock_explain(&form.file));
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        let label = ui.label(text::FIELD_PASSWORD);
+        ui.add(
+            egui::TextEdit::singleline(&mut form.password)
+                .password(true)
+                .desired_width(f32::INFINITY),
+        )
+        .labelled_by(label.id);
+    });
+    form_error(ui, form.error.as_deref());
+}
+
+/// What a HostCon export will add, and where.
+fn restore_preview(ui: &mut egui::Ui, backup: &Backup, empty_here: bool) {
+    ui.heading(text::UNLOCK_TITLE);
+    ui.add_space(6.0);
+    let counts: Vec<_> = Protocol::ALL
+        .into_iter()
+        .map(|p| {
+            let n = backup
+                .catalog
+                .hosts()
+                .iter()
+                .filter(|h| h.protocol == p)
+                .count();
+            (p, n)
+        })
+        .collect();
+    ui.label(text::import_hosts(&counts));
+    ui.label(text::restore_folders(backup.catalog.folders().len()));
+    if !backup.profiles.is_empty() {
+        ui.label(text::restore_profiles(backup.profiles.len()));
+    }
+    ui.add_space(4.0);
+    if empty_here {
+        ui.weak(text::RESTORE_INTO_EMPTY);
+    } else {
+        ui.weak(text::restore_into_folder(text::RESTORE_FOLDER));
     }
 }

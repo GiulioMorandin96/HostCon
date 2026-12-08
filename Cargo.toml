@@ -38,9 +38,12 @@ pbkdf2 = "0.13.0"
 sha1 = "0.11.0"
 md-5 = "0.11.0"
 base64 = "0.23.1"
-# The SHA-256 of a downloaded update, checked before it is installed (ADR-0011). Same RustCrypto
-# family as sha1 and md-5 (shares their digest crate): one small crate more.
+# Export of everything to one file (ADR-0010): AES-256-GCM (above) with a key from
+# PBKDF2-HMAC-SHA256, and a random salt and nonce from the system. sha2 is the same
+# RustCrypto family as sha1 (one more small crate); getrandom is already in the tree.
+# sha2 also checks a downloaded update before it is installed (ADR-0011).
 sha2 = "0.11"
+getrandom = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 # Windows API bindings only, no runtime weight: credential store, message boxes, and COM/OLE

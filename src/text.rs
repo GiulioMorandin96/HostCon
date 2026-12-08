@@ -97,12 +97,14 @@ pub const NO_CREDENTIAL: &str = "(nessuno)";
 pub const IMPORT: &str = "Importa…";
 pub const IMPORT_CONFIRM: &str = "Importa";
 pub const IMPORT_READING: &str = "Lettura del file…";
+/// Folder that receives a HostCon export added to connections already here.
+pub const RESTORE_FOLDER: &str = "HostCon importato";
 /// Folder that receives an mRemoteNG import.
 pub const IMPORT_FOLDER: &str = "mRemoteNG";
 pub const IMPORT_NO_NAME: &str = "Senza nome";
 pub const IMPORT_DETAILS: &str = "Dettagli";
 pub const IMPORT_PICK_TITLE: &str = "Importa connessioni";
-pub const IMPORT_FILTER: &str = "mRemoteNG o Desktop remoto (*.xml; *.rdp)";
+pub const IMPORT_FILTER: &str = "HostCon, mRemoteNG o Desktop remoto (*.hostcon; *.xml; *.rdp)";
 pub const IMPORT_PROTECTED: &str = "Il file è protetto da una password personalizzata: le \
      password non si possono leggere. Le connessioni si importano senza.";
 
@@ -178,6 +180,98 @@ pub fn import_done(summary: &crate::import::Summary) -> String {
     )
 }
 
+pub const EXPORT: &str = "Esporta…";
+pub const EXPORT_CONFIRM: &str = "Esporta";
+pub const EXPORT_TITLE: &str = "Esporta tutto";
+pub const EXPORT_HINT: &str = "Tutto, password comprese, in un file cifrato per un altro PC.";
+pub const EXPORT_EXPLAIN: &str = "Il file contiene anche le password dei profili. È cifrato \
+     con la password che scegli qui: servirà per importarlo, e senza di essa non si può aprire \
+     né recuperare.";
+pub const EXPORT_PASSWORD_AGAIN: &str = "Ripeti";
+pub const EXPORT_PICK_TITLE: &str = "Esporta HostCon";
+pub const EXPORT_FILTER: &str = "Esportazione HostCon (*.hostcon)";
+/// Suggested name of the export file, without the extension.
+pub const EXPORT_FILE_NAME: &str = "HostCon";
+pub const EXPORT_WORKING: &str = "Esportazione in corso…";
+
+pub fn export_password_problem(problem: crate::export::PasswordProblem) -> String {
+    use crate::export::PasswordProblem;
+    match problem {
+        PasswordProblem::TooShort => format!(
+            "La password deve avere almeno {} caratteri.",
+            crate::export::MIN_PASSWORD
+        ),
+        PasswordProblem::Different => "Le due password non coincidono.".to_owned(),
+    }
+}
+
+pub fn export_done(path: &std::path::Path, hosts: usize, profiles: usize) -> String {
+    format!(
+        "Esportate {hosts} connessioni e {profiles} profili in {}.",
+        path.display()
+    )
+}
+
+pub fn export_failed(why: &str) -> String {
+    format!("Esportazione non riuscita: {why}")
+}
+
+pub fn export_error(error: &crate::export::ExportError) -> String {
+    use crate::export::ExportError;
+    match error {
+        ExportError::NotExport => "non è un file esportato da HostCon.".to_owned(),
+        ExportError::Newer => {
+            "il file viene da una versione più recente di HostCon: aggiorna questa.".to_owned()
+        }
+        ExportError::WrongPassword => "password sbagliata, o file danneggiato.".to_owned(),
+        ExportError::Invalid => "il contenuto del file non è valido.".to_owned(),
+        ExportError::Random => "il sistema non ha fornito numeri casuali.".to_owned(),
+        ExportError::Secrets(error) => secrets_error(error),
+    }
+}
+
+/// Why an export did not open, as a sentence of its own under the password field.
+pub fn unlock_error(error: &crate::export::ExportError) -> String {
+    let why = export_error(error);
+    let mut chars = why.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => why,
+    }
+}
+pub const UNLOCK_TITLE: &str = "Importa da HostCon";
+pub fn unlock_explain(file: &str) -> String {
+    format!("{file} è cifrato: scrivi la password scelta quando è stato esportato.")
+}
+pub const UNLOCK_CONFIRM: &str = "Apri";
+pub const UNLOCK_WORKING: &str = "Apertura del file…";
+
+pub fn restore_folders(folders: usize) -> String {
+    format!("Cartelle: {folders}")
+}
+pub fn restore_profiles(profiles: usize) -> String {
+    format!("Profili credenziali, con le password: {profiles}")
+}
+pub const RESTORE_INTO_EMPTY: &str = "Tutto torna com'era, impostazioni comprese.";
+pub fn restore_into_folder(folder: &str) -> String {
+    format!(
+        "Ci sono già connessioni: le nuove andranno nella cartella «{folder}» e le impostazioni \
+         restano queste. I profili con lo stesso nome non vengono sovrascritti."
+    )
+}
+
+pub fn restore_done(restored: &crate::export::Restored) -> String {
+    let place = restored
+        .folder
+        .as_deref()
+        .map(|f| format!(" nella cartella «{f}»"))
+        .unwrap_or_default();
+    format!(
+        "Importate {} connessioni{place}; profili creati: {}.",
+        restored.hosts, restored.profiles
+    )
+}
+
 pub fn import_failed(error: &crate::import::ImportError) -> String {
     use crate::import::ImportError;
     let why = match error {
@@ -190,8 +284,11 @@ pub fn import_failed(error: &crate::import::ImportError) -> String {
              la cifratura completa del file, poi riprova."
         ),
         ImportError::NotRdp { file } => format!("{file} non contiene un indirizzo."),
+        ImportError::NotHostCon { file } => format!("{file} non è un file esportato da HostCon."),
         ImportError::UnknownKind { file } => {
-            format!("{file}: si importano solo confCons.xml di mRemoteNG e file .rdp.")
+            format!(
+                "{file}: si importano solo confCons.xml di mRemoteNG, file .rdp e file .hostcon (uno alla volta)."
+            )
         }
         ImportError::Empty => "nel file non c'è niente da importare.".to_owned(),
         ImportError::Thread(error) => format!("impossibile avviare la lettura ({error})."),

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+use crate::export::{self, Backup, ExportError};
 use crate::import::{self, ImportError, Plan};
 use crate::reachability::{Reach, Reachability, Target};
 use crate::settings::{Accent, Settings, Theme};
@@ -275,6 +276,24 @@ pub struct FolderForm {
     pub error: Option<String>,
 }
 
+/// The password that will protect an export, typed twice. It stays here only while the
+/// dialog is open.
+#[derive(Default)]
+pub struct ExportForm {
+    pub password: String,
+    pub again: String,
+    pub error: Option<String>,
+}
+
+/// A HostCon export picked for import, waiting for its password.
+pub struct UnlockForm {
+    /// Name of the file, to show.
+    pub file: String,
+    bytes: Vec<u8>,
+    pub password: String,
+    pub error: Option<String>,
+}
+
 /// The fields of the "new / edit credential profile" dialog. The password stays here only
 /// while the dialog is open.
 pub struct ProfileForm {
@@ -308,6 +327,10 @@ pub enum Dialog {
     /// What an import will add, before it is confirmed.
     Import(Plan),
     Settings(SettingsForm),
+    Export(ExportForm),
+    Unlock(UnlockForm),
+    /// What a HostCon export will add, before it is confirmed.
+    Restore(Backup),
 }
 
 /// Something the user asked for while a frame was drawn.
@@ -341,6 +364,8 @@ pub enum Action {
     Import,
     /// Imports these files (dropped on the window).
     ImportFiles(Vec<PathBuf>),
+    /// Asks the password for an export of everything.
+    Export,
     /// Opens a connection typed in the search box, without saving it.
     QuickConnect(Box<Host>),
     ShowSettings,
@@ -393,9 +418,9 @@ pub struct HostConApp {
     /// front and those keys belong to the program; `None` before the first frame. Ctrl+Q
     /// never quits: closing HostCon closes every session, so only the window's X does it.
     shortcuts_off: Option<bool>,
-    /// An import under way: the files being picked or read on a thread of their own. `None`
-    /// from the thread means the user picked nothing.
-    import: Option<Receiver<Option<Result<Plan, ImportError>>>>,
+    /// An import or an export under way, on a thread of its own: files being picked, read,
+    /// decrypted or written. `None` from the thread means the user picked nothing.
+    import: Option<Receiver<Option<Work>>>,
     /// Wakes the interface when the import thread is done; set on the first frame.
     repaint: Option<egui::Context>,
     pub settings: Settings,
@@ -479,7 +504,44 @@ fn reach_targets(catalog: &Catalog) -> Vec<Target> {
 }
 
 /// Type of the files offered by «Importa…».
-const IMPORT_PATTERNS: &str = "*.xml;*.rdp";
+const IMPORT_PATTERNS: &str = "*.hostcon;*.xml;*.rdp";
+
+/// What the import thread brings back.
+enum Work {
+    /// mRemoteNG or `.rdp` files, read.
+    Plan(Result<Plan, ImportError>),
+    /// A HostCon export: its password is asked next.
+    Locked { file: String, bytes: Vec<u8> },
+    /// The export, decrypted with the password of `form`, or why not.
+    Opened {
+        form: UnlockForm,
+        result: Result<Backup, ExportError>,
+    },
+    /// Where the export was written, with how many hosts and profiles; or why it failed.
+    Exported(Result<(PathBuf, usize, usize), String>),
+}
+
+/// The files picked or dropped, read: a HostCon export alone, or files for `import`.
+fn read_picked(paths: &[PathBuf]) -> Option<Work> {
+    let [path] = paths else {
+        return (!paths.is_empty()).then(|| Work::Plan(import::read_files(paths)));
+    };
+    let is_export = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(export::EXTENSION));
+    if !is_export {
+        return Some(Work::Plan(import::read_files(paths)));
+    }
+    let file = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Some(match std::fs::read(path) {
+        Ok(bytes) if export::is_export(&bytes) => Work::Locked { file, bytes },
+        Ok(_) => Work::Plan(Err(ImportError::NotHostCon { file })),
+        Err(error) => Work::Plan(Err(ImportError::Read { file, error })),
+    })
+}
 
 impl HostConApp {
     /// Shows a problem in the bar at the bottom, in the error color.
@@ -815,6 +877,7 @@ impl HostConApp {
                 });
             }
             Action::ImportFiles(paths) => self.start_import(move || paths),
+            Action::Export => self.dialog = Some(Dialog::Export(ExportForm::default())),
             Action::DismissNotice => self.message = None,
             Action::CheckUpdates => {
                 let check = self.check_update;
@@ -1529,6 +1592,9 @@ impl HostConApp {
                 self.dialog = Some(Dialog::Profiles);
             }
             Dialog::Import(plan) => self.confirm_import(plan),
+            Dialog::Export(form) => self.start_export(form),
+            Dialog::Unlock(form) => self.start_unlock(form),
+            Dialog::Restore(backup) => self.confirm_restore(backup),
             Dialog::Settings(mut form) => {
                 let mut settings = self.settings.clone();
                 settings.reachability = form.reachability;
@@ -1537,27 +1603,27 @@ impl HostConApp {
                 settings.previews = form.previews;
                 settings.vnc_viewer =
                     Some(form.vnc_viewer.trim().to_owned()).filter(|v| !v.is_empty());
-                let saved = match &self.settings_path {
-                    Some(path) => store::save_settings(path, &settings),
-                    None => Ok(()),
-                };
-                match saved {
-                    Ok(()) => {
-                        if !settings.reachability {
-                            self.reachability.stop();
-                        }
-                        if self.settings.previews && !settings.previews {
-                            self.drop_all_previews();
-                        }
-                        self.settings = settings;
-                    }
-                    Err(error) => {
-                        form.error = Some(text::settings_save_failed(&error.to_string()));
-                        self.dialog = Some(Dialog::Settings(form));
-                    }
+                if let Err(why) = self.take_settings(settings) {
+                    form.error = Some(text::settings_save_failed(&why));
+                    self.dialog = Some(Dialog::Settings(form));
                 }
             }
         }
+    }
+
+    /// Saves `settings` and makes them the ones in use; on failure the old ones stay.
+    fn take_settings(&mut self, settings: Settings) -> Result<(), String> {
+        if let Some(path) = &self.settings_path {
+            store::save_settings(path, &settings).map_err(|e| e.to_string())?;
+        }
+        if !settings.reachability {
+            self.reachability.stop();
+        }
+        if self.settings.previews && !settings.previews {
+            self.drop_all_previews();
+        }
+        self.settings = settings;
+        Ok(())
     }
 
     /// Creates a profile named after the host (made unique if needed) and gives it to the host.
@@ -1592,7 +1658,7 @@ impl HostConApp {
         Ok(())
     }
 
-    /// Whether an import is picking or reading its files.
+    /// Whether an import or an export is picking, reading or writing its file.
     pub fn importing(&self) -> bool {
         self.import.is_some()
     }
@@ -1600,18 +1666,22 @@ impl HostConApp {
     /// Picks the files with `pick` and reads them, on a thread of their own: the dialog and
     /// the disk never hold up the interface. The plan comes back in `collect_import`.
     fn start_import(&mut self, pick: impl FnOnce() -> Vec<PathBuf> + Send + 'static) {
+        self.start_work("import", move || read_picked(&pick()));
+    }
+
+    /// Runs `work` on a thread of its own; what it brings back is taken in `collect_import`.
+    /// One at a time: a second one while the first runs is ignored.
+    fn start_work(&mut self, name: &str, work: impl FnOnce() -> Option<Work> + Send + 'static) {
         if self.import.is_some() {
             return;
         }
         let (sender, receiver) = channel();
         let repaint = self.repaint.clone();
         let started = std::thread::Builder::new()
-            .name("import".into())
+            .name(name.into())
             .spawn(move || {
-                let paths = pick();
-                let read = (!paths.is_empty()).then(|| import::read_files(&paths));
                 // The interface may have gone away meanwhile: nothing to tell then.
-                let _ = sender.send(read);
+                let _ = sender.send(work());
                 if let Some(repaint) = repaint {
                     repaint.request_repaint();
                 }
@@ -1687,7 +1757,8 @@ impl HostConApp {
         }
     }
 
-    /// The import's plan, once read: shown for confirmation, or the reason it failed.
+    /// What the thread brought back: a plan or an export to confirm, a password to ask, or
+    /// the outcome of an export.
     fn collect_import(&mut self) {
         let Some(receiver) = &self.import else {
             return;
@@ -1699,9 +1770,105 @@ impl HostConApp {
         };
         self.import = None;
         match read {
-            Some(Ok(plan)) => self.dialog = Some(Dialog::Import(plan)),
-            Some(Err(error)) => self.show_error(text::import_failed(&error)),
+            Some(Work::Plan(Ok(plan))) => self.dialog = Some(Dialog::Import(plan)),
+            Some(Work::Plan(Err(error))) => self.show_error(text::import_failed(&error)),
+            Some(Work::Locked { file, bytes }) => {
+                self.dialog = Some(Dialog::Unlock(UnlockForm {
+                    file,
+                    bytes,
+                    password: String::new(),
+                    error: None,
+                }));
+            }
+            Some(Work::Opened {
+                result: Ok(backup), ..
+            }) => {
+                self.dialog = Some(Dialog::Restore(backup));
+            }
+            Some(Work::Opened {
+                mut form,
+                result: Err(error),
+            }) => {
+                form.password.clear();
+                form.error = Some(text::unlock_error(&error));
+                self.dialog = Some(Dialog::Unlock(form));
+            }
+            Some(Work::Exported(Ok((path, hosts, profiles)))) => {
+                self.show_info(text::export_done(&path, hosts, profiles));
+            }
+            Some(Work::Exported(Err(why))) => self.show_error(text::export_failed(&why)),
             None => {}
+        }
+    }
+
+    /// Checks the password, reads every profile from the credential store, then asks where
+    /// to write and encrypts on a thread of its own (the key derivation is slow on purpose).
+    fn start_export(&mut self, mut form: ExportForm) {
+        if let Err(problem) = export::check_password(&form.password, &form.again) {
+            form.error = Some(text::export_password_problem(problem));
+            self.dialog = Some(Dialog::Export(form));
+            return;
+        }
+        let backup = match export::collect(&self.catalog, &self.settings, self.vault.as_ref()) {
+            Ok(backup) => backup,
+            Err(error) => {
+                form.error = Some(text::secrets_error(&error));
+                self.dialog = Some(Dialog::Export(form));
+                return;
+            }
+        };
+        let owner = self.parent;
+        let password = std::mem::take(&mut form.password);
+        self.start_work("export", move || {
+            let name = format!("{}.{}", text::EXPORT_FILE_NAME, export::EXTENSION);
+            let path = crate::file_dialog::save_file(
+                owner,
+                text::EXPORT_PICK_TITLE,
+                text::EXPORT_FILTER,
+                export::EXTENSION,
+                &name,
+            )?;
+            let written = export::seal(&backup, &password, export::ITERATIONS)
+                .map_err(|e| text::export_error(&e))
+                .and_then(|bytes| {
+                    std::fs::write(&path, bytes)
+                        .map_err(|e| format!("impossibile scrivere {} ({e}).", path.display()))
+                });
+            Some(Work::Exported(written.map(|()| {
+                (path, backup.catalog.hosts().len(), backup.profiles.len())
+            })))
+        });
+    }
+
+    /// Decrypts the export picked with the password typed, on a thread of its own.
+    fn start_unlock(&mut self, form: UnlockForm) {
+        self.start_work("unlock", move || {
+            let result = export::open(&form.bytes, &form.password);
+            Some(Work::Opened { form, result })
+        });
+    }
+
+    /// Adds the export to a copy of the catalog, kept only if all of it went in; on a new
+    /// computer (no connections yet) its settings are taken too.
+    fn confirm_restore(&mut self, backup: Backup) {
+        let mut catalog = self.catalog.clone();
+        let result = export::restore(backup, &mut catalog, self.vault.as_mut());
+        self.refresh_profiles();
+        match result {
+            Ok(restored) => {
+                self.catalog = catalog;
+                self.message = None;
+                self.persist();
+                if let Some(settings) = restored.settings.clone()
+                    && let Err(why) = self.take_settings(settings)
+                {
+                    self.show_error(text::settings_save_failed(&why));
+                }
+                if self.message.is_none() {
+                    self.show_info(text::restore_done(&restored));
+                }
+            }
+            Err(error) => self.show_error(text::import_apply_failed(&error)),
         }
     }
 
@@ -2659,6 +2826,77 @@ mod tests {
         let rdp = dir.join("Ufficio.rdp");
         std::fs::write(&rdp, "full address:s:pc.lab.test\r\n").unwrap();
         (dir, vec![xml, rdp])
+    }
+
+    #[test]
+    fn the_export_password_must_be_long_and_typed_twice() {
+        let mut app = app();
+        app.apply(Action::Export);
+        let Some(Dialog::Export(form)) = &mut app.dialog else {
+            panic!("no export dialog");
+        };
+        form.password = "corta".into();
+        form.again = "corta".into();
+        app.apply(Action::ConfirmDialog);
+        let Some(Dialog::Export(form)) = &app.dialog else {
+            panic!("export dialog closed");
+        };
+        assert!(form.error.is_some());
+        assert!(!app.importing());
+    }
+
+    #[test]
+    fn a_dropped_export_asks_its_password_then_restores_everything() {
+        // An export made on "another computer": one profile, one host that uses it.
+        let mut other = Catalog::default();
+        let mut host = Host::new("srv", "srv.lab.test", Protocol::Ssh);
+        host.credential = Some("Admin".into());
+        other.add_host(host).unwrap();
+        let mut other_vault = MemoryVault::default();
+        let admin = Profile {
+            name: "Admin".into(),
+            user: "admin".into(),
+        };
+        secrets::create(&mut other_vault, &admin, "pw-admin").unwrap();
+        let mut settings = Settings::default();
+        settings.theme = Theme::Light;
+        let backup = export::collect(&other, &settings, &other_vault).unwrap();
+        let bytes = export::seal(&backup, "password lunga", 1_000).unwrap();
+        let dir = std::env::temp_dir().join(format!("hostcon-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tutto.hostcon");
+        std::fs::write(&file, bytes).unwrap();
+
+        let mut app = app();
+        app.apply(Action::ImportFiles(vec![file.clone()]));
+        wait_import(&mut app);
+        let Some(Dialog::Unlock(form)) = &mut app.dialog else {
+            panic!("no password asked");
+        };
+        assert_eq!(form.file, "tutto.hostcon");
+        form.password = "sbagliata".into();
+        app.apply(Action::ConfirmDialog);
+        wait_import(&mut app);
+        let Some(Dialog::Unlock(form)) = &mut app.dialog else {
+            panic!("a wrong password must ask again");
+        };
+        assert!(form.error.is_some() && form.password.is_empty());
+        form.password = "password lunga".into();
+        app.apply(Action::ConfirmDialog);
+        wait_import(&mut app);
+        assert!(matches!(app.dialog, Some(Dialog::Restore(_))));
+        app.apply(Action::ConfirmDialog);
+
+        assert!(app.dialog.is_none());
+        assert_eq!(app.catalog, other);
+        assert_eq!(app.vault.password("Admin").unwrap(), "pw-admin");
+        assert_eq!(app.profiles, [admin]);
+        assert_eq!(app.settings.theme, Theme::Light);
+        assert_eq!(
+            app.message.as_ref().map(|m| m.kind),
+            Some(MessageKind::Info)
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
