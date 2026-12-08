@@ -41,6 +41,7 @@ base64 = "0.23.1"
 # Export of everything to one file (ADR-0010): AES-256-GCM (above) with a key from
 # PBKDF2-HMAC-SHA256, and a random salt and nonce from the system. sha2 is the same
 # RustCrypto family as sha1 (one more small crate); getrandom is already in the tree.
+# sha2 also checks a downloaded update before it is installed (ADR-0011).
 sha2 = "0.11"
 getrandom = "0.4"
 

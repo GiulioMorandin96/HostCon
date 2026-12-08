@@ -5,6 +5,7 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 ## Non ancora rilasciato
 
 - Trasloco su un altro computer: «Impostazioni» › «Esporta…» salva in un solo file `.hostcon` connessioni, cartelle, impostazioni e profili di credenziali **con le password**, tutto cifrato con una password che scegli tu (almeno 8 caratteri). Sull'altro PC o Mac si apre con «Importa…» (o trascinandolo sulla finestra), si scrive la password e si conferma: se HostCon è vuoto torna tutto com'era, altrimenti le connessioni arrivano nella cartella «HostCon importato» e i profili già presenti non vengono sovrascritti. Senza la password il file non si apre e non si recupera (#69).
+- Aggiornamenti dall'app: in «Impostazioni», «Cerca aggiornamenti» chiede a GitHub se c'è una versione più nuova, e lo fa solo quando lo premi. Se c'è, «Aggiorna e riavvia» la scarica, ne controlla l'integrità, chiude HostCon (con le sessioni aperte), la installa e lo riapre. Connessioni, impostazioni e profili restano. «Novità» apre la pagina della versione. La versione portabile non si sostituisce da sola: «Scarica» apre la pagina da cui prenderla. Sul Mac la nuova HostCon prende il posto di quella in «Applicazioni». Le versioni fino alla 0.2.0 vanno aggiornate a mano un'ultima volta (#70).
 
 ## 0.2.0 — 2026-12-08
 

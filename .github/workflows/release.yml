@@ -1,7 +1,8 @@
 name: Release
 
 # A tag vX.Y.Z builds HostCon, the installer and the portable zip for Windows and the dmg for
-# macOS, and publishes them as a GitHub release with the CHANGELOG.md section of that version.
+# macOS, and publishes them as a GitHub release with the CHANGELOG.md section of that version,
+# here and in the public HostCon-releases repository (ADR-0011).
 # A pull request that touches the packaging builds the same files, as a check, and publishes
 # nothing.
 on:
@@ -108,6 +109,21 @@ jobs:
           $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\HostCon"
           if (-not (Test-Path "$dir\hostcon.exe")) { throw "hostcon.exe not installed" }
           if ((Get-ItemProperty $key).DisplayVersion -ne $env:VERSION) { throw "wrong DisplayVersion" }
+          # An update started by HostCon (/UPDATE, ADR-0011) waits for HostCon to close, then
+          # installs and opens it again. hostcon.exe held open stands in for a running HostCon:
+          # both make the file impossible to open for writing.
+          $lock = [IO.File]::Open("$dir\hostcon.exe", 'Open', 'Read', 'Read')
+          $p = Start-Process "dist\HostCon-$env:VERSION-Setup.exe" -ArgumentList "/S", "/UPDATE" -PassThru
+          $null = $p.Handle
+          Start-Sleep 4
+          if ($p.HasExited) { $lock.Close(); throw "update: did not wait for HostCon (exit $($p.ExitCode))" }
+          $lock.Close()
+          if (-not $p.WaitForExit(60000)) { throw "update: still running" }
+          if ($p.ExitCode -ne 0) { throw "update: exit $($p.ExitCode)" }
+          # The HostCon it opened again; on the runner it may not even start (no OpenGL).
+          Start-Sleep 3
+          Get-Process hostcon -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 1
           $p = Start-Process "$dir\uninstall.exe" -ArgumentList "/S", "_?=$dir" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "uninstall: exit $($p.ExitCode)" }
           if ((Test-Path "$dir\hostcon.exe") -or (Test-Path $key)) { throw "uninstall left files or the registry key" }
@@ -133,3 +149,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "${{ github.ref_name }}" (Get-ChildItem dist).FullName --title "HostCon $env:VERSION" --notes-file notes.md
+      # The same files in the public repository, where HostCon finds its updates without
+      # credentials (ADR-0011). RELEASES_TOKEN: a fine-grained token with only «Contents: read
+      # and write» on that repository.
+      - name: Public release, for the updates
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: gh release create "${{ github.ref_name }}" (Get-ChildItem dist).FullName --repo GiulioMorandin96/HostCon-releases --title "HostCon $env:VERSION" --notes-file notes.md
