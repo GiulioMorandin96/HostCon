@@ -37,7 +37,8 @@ macro_rules! the_store {
 pub const DASHBOARD: &str = "Dashboard";
 pub const SEARCH_HINT: &str = "Cerca… (Ctrl+K)";
 pub const NEW_HOST: &str = "+ Nuova connessione";
-pub const NEW_FOLDER: &str = "+ Cartella";
+pub const NEW_FOLDER: &str = "+";
+pub const NEW_FOLDER_HINT: &str = "Nuova cartella";
 pub const ALL: &str = "Tutte";
 pub const FAVORITES: &str = "Preferiti";
 pub const FOLDERS: &str = "Cartelle";

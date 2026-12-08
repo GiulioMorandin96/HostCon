@@ -426,39 +426,45 @@ fn side_list(app: &HostConApp, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
     );
 
     ui.add_space(8.0);
-    ui.weak(text::FOLDERS);
     let mut folder_actions = Vec::new();
-    egui::ScrollArea::vertical()
-        .max_height(ui.available_height() - 32.0)
-        .show(ui, |ui| {
-            for (id, depth) in view::folder_tree(&app.catalog) {
-                let Some(folder) = app.catalog.folder(id) else {
-                    continue;
-                };
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0 * depth as f32);
-                    let label = icon_text(ui, folder.icon, folder.icon_color, &folder.name, None);
-                    let response = group(ui, Filter::Folder(id), label);
-                    response.context_menu(|ui| {
-                        if ui.button(text::NEW_SUBFOLDER).clicked() {
-                            folder_actions.push(Action::NewFolder(Some(id)));
-                            ui.close();
-                        }
-                        if ui.button(text::EDIT).clicked() {
-                            folder_actions.push(Action::EditFolder(id));
-                            ui.close();
-                        }
-                        if ui.button(text::DELETE).clicked() {
-                            folder_actions.push(Action::AskDeleteFolder(id));
-                            ui.close();
-                        }
-                    });
-                });
+    ui.horizontal(|ui| {
+        ui.weak(text::FOLDERS);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .small_button(text::NEW_FOLDER)
+                .on_hover_text(text::NEW_FOLDER_HINT)
+                .clicked()
+            {
+                folder_actions.push(Action::NewFolder(None));
             }
         });
-    if ui.button(text::NEW_FOLDER).clicked() {
-        folder_actions.push(Action::NewFolder(None));
-    }
+    });
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        for (id, depth) in view::folder_tree(&app.catalog) {
+            let Some(folder) = app.catalog.folder(id) else {
+                continue;
+            };
+            ui.horizontal(|ui| {
+                ui.add_space(12.0 * depth as f32);
+                let label = icon_text(ui, folder.icon, folder.icon_color, &folder.name, None);
+                let response = group(ui, Filter::Folder(id), label);
+                response.context_menu(|ui| {
+                    if ui.button(text::NEW_SUBFOLDER).clicked() {
+                        folder_actions.push(Action::NewFolder(Some(id)));
+                        ui.close();
+                    }
+                    if ui.button(text::EDIT).clicked() {
+                        folder_actions.push(Action::EditFolder(id));
+                        ui.close();
+                    }
+                    if ui.button(text::DELETE).clicked() {
+                        folder_actions.push(Action::AskDeleteFolder(id));
+                        ui.close();
+                    }
+                });
+            });
+        }
+    });
     actions.extend(folder_actions);
 }
 
