@@ -4,6 +4,8 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+- Trasloco su un altro computer: «Impostazioni» › «Esporta…» salva in un solo file `.hostcon` connessioni, cartelle, impostazioni e profili di credenziali **con le password**, tutto cifrato con una password che scegli tu (almeno 8 caratteri). Sull'altro PC o Mac si apre con «Importa…» (o trascinandolo sulla finestra), si scrive la password e si conferma: se HostCon è vuoto torna tutto com'era, altrimenti le connessioni arrivano nella cartella «HostCon importato» e i profili già presenti non vengono sovrascritti. Senza la password il file non si apre e non si recupera (#69).
+
 ## 0.2.0 — 2026-12-08
 
 - Icone per le cartelle: in «Nuova cartella» e «Modifica» c'è la riga «Icona», con «Nessuna» (di serie) e dodici simboli da scegliere: logo Windows, pinguino Linux, chiave (SSH), server, rete, web, cloud, database, sicurezza, ufficio/cliente, casa, stella. L'icona compare davanti al nome nella colonna di sinistra e nella scelta della cartella di una connessione, così le cartelle si riconoscono a colpo d'occhio. Sotto le icone si sceglie «Bianco e nero» (di serie, del colore del testo) oppure «A colori»: le emoji a colori di Windows, lette dal sistema solo la prima volta che servono, e il logo Windows in blu (#51).

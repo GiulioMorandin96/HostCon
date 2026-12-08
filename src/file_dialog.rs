@@ -1,6 +1,7 @@
-//! The «Apri» dialog, to pick one or more files: the common dialog of Windows, or on macOS the
-//! one of `osascript`. It blocks the thread that calls it until the user chooses: call it away
-//! from the interface thread. It does not read the files.
+//! The «Apri» dialog, to pick one or more files, and the «Salva» dialog, to choose where one
+//! goes: the common dialogs of Windows, or on macOS those of `osascript`. They block the
+//! thread that calls them until the user chooses: call them away from the interface thread.
+//! They do not read or write the files.
 //!
 //! This module declares `unsafe`: on Windows it calls the Win32 common dialog.
 #![allow(unsafe_code)]
@@ -15,8 +16,8 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 #[cfg(windows)]
 use windows::Win32::UI::Controls::Dialogs::{
-    GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR,
-    OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    GetOpenFileNameW, GetSaveFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST,
+    OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
 #[cfg(windows)]
 use windows::core::{PCWSTR, PWSTR};
@@ -130,6 +131,91 @@ pub fn pick_files(
     names(&buffer)
 }
 
+/// On macOS the «Salva» dialog of `osascript` (`choose file name`), with title and suggested
+/// name as arguments of the script. `None` when the user cancelled. The extension is added
+/// when the name has none.
+#[cfg(not(windows))]
+pub fn save_file(
+    _owner: Option<isize>,
+    title: &str,
+    _filter: &str,
+    extension: &str,
+    name: &str,
+) -> Option<PathBuf> {
+    const SCRIPT: &str = "on run argv
+activate
+set chosen to choose file name with prompt (item 1 of argv) default name (item 2 of argv)
+return POSIX path of chosen
+end run";
+    let output = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", SCRIPT, title, name])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let chosen = String::from_utf8_lossy(&output.stdout)
+        .trim_end()
+        .to_owned();
+    (!chosen.is_empty()).then(|| with_extension(PathBuf::from(chosen), extension))
+}
+
+/// `path`, with `.extension` added when it has none.
+#[cfg_attr(windows, allow(dead_code))]
+fn with_extension(path: PathBuf, extension: &str) -> PathBuf {
+    if path.extension().is_some() {
+        path
+    } else {
+        path.with_extension(extension)
+    }
+}
+
+/// The «Salva con nome» dialog: the path chosen, or `None` when the user cancelled. It asks
+/// before replacing a file; `extension` (without the dot) is added when the name has none.
+#[cfg(windows)]
+pub fn save_file(
+    owner: Option<isize>,
+    title: &str,
+    filter: &str,
+    extension: &str,
+    name: &str,
+) -> Option<PathBuf> {
+    // SAFETY: as in `pick_files`.
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let filter: Vec<u16> = format!("{filter}\0*.{extension}\0\0")
+        .encode_utf16()
+        .collect();
+    let title = wide(title);
+    let default_extension = wide(extension);
+    let mut buffer = vec![0u16; BUFFER];
+    for (slot, unit) in buffer.iter_mut().zip(name.encode_utf16()) {
+        *slot = unit;
+    }
+    // Keep the final NUL even when the suggested name is too long.
+    if let Some(last) = buffer.last_mut() {
+        *last = 0;
+    }
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: u32::try_from(std::mem::size_of::<OPENFILENAMEW>()).unwrap_or(0),
+        hwndOwner: HWND(owner.unwrap_or(0) as *mut c_void),
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(buffer.as_mut_ptr()),
+        nMaxFile: u32::try_from(buffer.len()).unwrap_or(0),
+        lpstrTitle: PCWSTR(title.as_ptr()),
+        lpstrDefExt: PCWSTR(default_extension.as_ptr()),
+        Flags: OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    // SAFETY: every pointer in `dialog` points into a buffer of this function (`filter`,
+    // `title`, `default_extension`, `buffer`) that lives until the call returns; `nMaxFile`
+    // is the real length of `buffer`.
+    let chosen = unsafe { GetSaveFileNameW(&mut dialog) }.as_bool();
+    if !chosen {
+        return None;
+    }
+    names(&buffer).into_iter().next()
+}
 /// One full path, or a directory followed by file names, each ended by NUL, then a final NUL.
 #[cfg(windows)]
 fn names(buffer: &[u16]) -> Vec<PathBuf> {

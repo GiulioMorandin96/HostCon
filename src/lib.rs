@@ -4,6 +4,7 @@
 pub mod app;
 pub mod askpass;
 pub mod emoji;
+pub mod export;
 pub mod file_dialog;
 pub mod import;
 pub mod model;
