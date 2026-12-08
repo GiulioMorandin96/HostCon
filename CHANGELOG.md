@@ -4,6 +4,8 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+- Finestre più ordinate: in «Nuova cartella» e «Modifica» la scelta «Bianco e nero / A colori» non copre più le icone, e le finestre (cartella, conferme di eliminazione e le altre) sono alte quanto il loro contenuto invece di lasciare un grande spazio vuoto (#75).
+
 ## 0.3.0 — 2026-12-08
 
 - Trasloco su un altro computer: «Impostazioni» › «Esporta…» salva in un solo file `.hostcon` connessioni, cartelle, impostazioni e profili di credenziali **con le password**, tutto cifrato con una password che scegli tu (almeno 8 caratteri). Sull'altro PC o Mac si apre con «Importa…» (o trascinandolo sulla finestra), si scrive la password e si conferma: se HostCon è vuoto torna tutto com'era, altrimenti le connessioni arrivano nella cartella «HostCon importato» e i profili già presenti non vengono sovrascritti. Senza la password il file non si apre e non si recupera (#69).
