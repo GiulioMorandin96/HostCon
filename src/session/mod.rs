@@ -73,8 +73,9 @@ pub struct SshJob {
     pub host: Host,
     /// The user to sign in as; `None` lets OpenSSH choose (`~/.ssh/config`, Windows user).
     pub user: Option<String>,
-    /// Credential profile whose password `ssh` gets when it asks (see `askpass`); only its
-    /// name travels, in the environment of `ssh`.
+    /// Credential profile whose password `ssh` gets when it asks (see `askpass`); never the
+    /// password travels in the environment of `ssh`: the profile's name on Windows, a
+    /// one-time token on macOS.
     pub password_profile: Option<String>,
 }
 
@@ -409,19 +410,19 @@ impl Launcher for ExternalLauncher {
 }
 
 /// With a profile, `ssh` asks HostCon itself for the password (see `askpass`), even with a
-/// terminal at hand. Only the profile's name travels; nothing without a profile.
-fn askpass_env(profile: Option<&str>) -> Vec<(String, String)> {
-    let (Some(profile), Ok(hostcon)) = (profile, std::env::current_exe()) else {
+/// terminal at hand, and gets it only for this host and user. No secret travels; nothing
+/// without a profile.
+fn askpass_env(job: &SshJob) -> Vec<(String, String)> {
+    let Some(profile) = job.password_profile.as_deref() else {
         return Vec::new();
     };
-    vec![
-        (
-            "SSH_ASKPASS".to_owned(),
-            hostcon.to_string_lossy().into_owned(),
-        ),
-        ("SSH_ASKPASS_REQUIRE".to_owned(), "force".to_owned()),
-        (askpass::PROFILE_VARIABLE.to_owned(), profile.to_owned()),
-    ]
+    askpass::environment(
+        profile,
+        &askpass::Target {
+            host: job.host.address.clone(),
+            user: job.user.clone(),
+        },
+    )
 }
 
 fn remove_temporary_files(dir: &Path) {

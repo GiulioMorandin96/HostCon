@@ -84,7 +84,7 @@ pub(super) fn terminal_job(job: &SshJob) -> Result<TerminalJob, SessionError> {
     Ok(TerminalJob {
         program: ssh,
         args: ssh_command::ssh_args(&job.host, job.user.as_deref(), saved_password)?,
-        env: askpass_env(job.password_profile.as_deref()),
+        env: askpass_env(job),
     })
 }
 
@@ -219,7 +219,14 @@ mod tests {
         let names: Vec<_> = terminal.env.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(
             names,
-            ["SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "HOSTCON_SSH_PROFILE"]
+            [
+                "SSH_ASKPASS",
+                "SSH_ASKPASS_REQUIRE",
+                "HOSTCON_SSH_HOST",
+                "HOSTCON_SSH_USER",
+                "HOSTCON_SSH_TOKEN",
+                "HOSTCON_SSH_SOCKET"
+            ]
         );
     }
 
