@@ -36,8 +36,8 @@ const DRAIN_MAX: Duration = Duration::from_secs(2);
 
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
-/// The program to run and what it finds in its environment (names only of profiles, never a
-/// secret: see `askpass`).
+/// The program to run and what it finds in its environment (a profile's name or a one-time
+/// token, never a password: see `askpass`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalJob {
     pub program: PathBuf,

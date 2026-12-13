@@ -97,7 +97,7 @@ pub(super) fn terminal_job(job: &SshJob) -> Result<TerminalJob, SessionError> {
     Ok(TerminalJob {
         program: ssh_program()?,
         args: ssh_command::ssh_args(&job.host, job.user.as_deref(), saved_password)?,
-        env: askpass_env(job.password_profile.as_deref()),
+        env: askpass_env(job),
     })
 }
 

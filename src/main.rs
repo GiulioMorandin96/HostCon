@@ -12,8 +12,8 @@ use hostcon::{app, askpass, secrets};
 const FORGET_PROFILES: &str = "--forget-profiles";
 
 fn main() -> eframe::Result {
-    if let Some((profile, prompt)) = askpass::request() {
-        std::process::exit(askpass::run(&profile, &prompt));
+    if let Some(request) = askpass::request() {
+        std::process::exit(askpass::run(&request));
     }
     // The uninstaller, when the user chooses to remove their data too.
     if std::env::args().nth(1).as_deref() == Some(FORGET_PROFILES) {
