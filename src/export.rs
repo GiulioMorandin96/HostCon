@@ -412,13 +412,13 @@ pub fn restore(
         };
         names.insert(profile.name.to_lowercase(), name);
     }
+    // Only the profiles the file carries: a name it does not carry must not reach a profile
+    // of this computer, or a file from someone else could send its passwords to the hosts
+    // it chose. Such a host asks for its credentials instead.
     let rename = |credential: &Option<String>| {
-        credential.as_ref().map(|c| {
-            names
-                .get(&c.to_lowercase())
-                .cloned()
-                .unwrap_or_else(|| c.clone())
-        })
+        credential
+            .as_ref()
+            .and_then(|c| names.get(&c.to_lowercase()).cloned())
     };
 
     let empty = catalog.folders().is_empty() && catalog.hosts().is_empty();
@@ -474,8 +474,30 @@ pub fn restore(
         folder,
         hosts,
         profiles: created,
-        settings: empty.then_some(backup.settings),
+        settings: empty.then_some(trusted_settings(backup.settings)),
     })
+}
+
+/// The settings of a file, without what could start a program the file chose: a VNC viewer
+/// is kept only as a local absolute path, never a network share or a bare name.
+fn trusted_settings(mut settings: Settings) -> Settings {
+    settings.vnc_viewer = settings.vnc_viewer.filter(|path| local_program(path));
+    settings
+}
+
+/// Whether `path` names a program on a disk of this computer: `C:\…` on Windows, `/…` on
+/// macOS; not `\\server\share\…`, `//server/…` or a name looked up in the `PATH`.
+fn local_program(path: &str) -> bool {
+    let path = path.trim().trim_matches('"');
+    if path.starts_with(r"\\") || path.starts_with("//") {
+        return false;
+    }
+    let bytes = path.as_bytes();
+    let drive = bytes.len() > 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/');
+    drive || (cfg!(not(windows)) && path.starts_with('/'))
 }
 
 #[cfg(test)]
@@ -662,6 +684,64 @@ mod tests {
         assert_eq!(linux.credential.as_deref(), Some("Root (2)"));
         let office = here.folders().iter().find(|f| f.name == "Ufficio").unwrap();
         assert_eq!(office.credential.as_deref(), Some("admin"));
+    }
+
+    #[test]
+    fn a_profile_the_file_does_not_carry_is_never_one_of_this_computer() {
+        let (catalog, settings, _) = sample();
+        // A file written by someone else: its hosts name «Admin» and «Root», but it carries
+        // no profile at all.
+        let backup = Backup {
+            catalog,
+            settings,
+            profiles: Vec::new(),
+        };
+        let mut here = Catalog::default();
+        let mut here_vault = MemoryVault::default();
+        secrets::create(&mut here_vault, &profile("Admin", "io"), "pw-mia").unwrap();
+        secrets::create(&mut here_vault, &profile("root", "io"), "pw-mia").unwrap();
+        let restored = restore(backup, &mut here, &mut here_vault).unwrap();
+        assert_eq!(restored.profiles, 0);
+        assert!(here.folders().iter().all(|f| f.credential.is_none()));
+        assert!(here.hosts().iter().all(|h| h.credential.is_none()));
+        for host in here.hosts() {
+            assert_eq!(here.effective_credential(host.id), None, "{}", host.name);
+        }
+    }
+
+    #[test]
+    fn a_vnc_viewer_comes_back_only_as_a_local_program() {
+        let (catalog, mut settings, vault) = sample();
+        let mut keeps = vec![
+            r"C:\Program Files\TightVNC\tvnviewer.exe",
+            r#""D:/vnc/viewer.exe""#,
+        ];
+        let mut drops = vec![
+            r"\\server\share\viewer.exe",
+            r"\\?\UNC\server\share\viewer.exe",
+            "//server/share/viewer",
+            "viewer.exe",
+            r"vnc\viewer.exe",
+        ];
+        if cfg!(windows) {
+            drops.push("/usr/local/bin/vncviewer");
+        } else {
+            keeps.push("/Applications/VNC Viewer.app/Contents/MacOS/vncviewer");
+        }
+        for (path, kept) in keeps
+            .into_iter()
+            .map(|p| (p, true))
+            .chain(drops.into_iter().map(|p| (p, false)))
+        {
+            settings.vnc_viewer = Some(path.to_owned());
+            let backup = collect(&catalog, &settings, &vault, &Selection::all(&catalog)).unwrap();
+            let restored = restore(backup, &mut Catalog::default(), &mut MemoryVault::default())
+                .unwrap()
+                .settings
+                .unwrap();
+            assert_eq!(restored.vnc_viewer.is_some(), kept, "{path}");
+            assert_eq!(restored.theme, settings.theme);
+        }
     }
 
     fn folder_id(catalog: &Catalog, name: &str) -> Id {
