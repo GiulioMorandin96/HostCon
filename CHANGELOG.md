@@ -5,6 +5,7 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 ## Non ancora rilasciato
 
 - Tasto Windows sulla macchina remota: con una sessione Desktop remoto in primo piano, il tasto Windows apre il menu Start della macchina remota invece di quello del tuo PC; lo stesso vale per Alt+Tab, Win+E e le altre combinazioni di sistema, anche in una finestra e non più solo a schermo intero. Per usarle sul tuo PC basta cliccare fuori dalla sessione, nell'interfaccia di HostCon. Ctrl+Alt+Canc resta locale, come in Windows (#85).
+- Importazione più sicura di un file `.hostcon`: le connessioni del file usano solo i profili di credenziali che il file porta con sé. Se nominano un profilo che nel file non c'è, arrivano senza profilo e alla connessione chiedono utente e password, così un file ricevuto da altri non può mandare le tue password a un host scelto da lui. Il visualizzatore VNC delle impostazioni si riprende solo se è un programma su un disco del computer, non una cartella di rete (#89).
 
 ## 0.3.5 — 2026-12-08
 
