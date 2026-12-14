@@ -54,4 +54,8 @@ cargo test
 
 ## Come si lavora
 
-Issue → ramo `giulio/<numero>-<funzione>` → pull request → squash and merge. Mai push diretto su `main`.
+Issue → ramo `giulio/<numero>-<funzione>` → pull request → squash and merge. Mai push diretto su `main`. Per contribuire: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licenza
+
+MIT, vedi [LICENSE](LICENSE).

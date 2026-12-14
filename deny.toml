@@ -23,7 +23,7 @@ unused-allowed-license = "allow"
 confidence-threshold = 0.9
 
 [licenses.private]
-# HostCon itself is private and unpublished.
+# HostCon itself is not published on crates.io (MIT, see LICENSE).
 ignore = true
 
 [bans]

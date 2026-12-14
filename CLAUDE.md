@@ -2,7 +2,7 @@
 
 HostCon è un'app per Windows e macOS che aggrega le connessioni a host remoti (RDP, SSH e altri) con un'interfaccia minimale. Prende spunto da mRemoteNG. È scritta in Rust con `eframe`/egui. Prima di toccare il codice leggi `docs/analisi.md` (scelte, architettura, roadmap) e `DECISIONS.md`.
 
-Repository: `GiulioMorandin96/HostCon` (privato). Cartella di lavoro: `D:\HostCon`.
+Repository: `GiulioMorandin96/HostCon` (pubblico, licenza MIT, ADR-0014; regole per chi contribuisce in `CONTRIBUTING.md`). Cartella di lavoro: `D:\HostCon`.
 
 ## Regole fondamentali
 
@@ -52,7 +52,7 @@ Inoltre:
 
 ## Minuti di GitHub Actions
 
-Il repository è privato e i minuti sono contati: Windows vale 2, macOS 10, ogni job si arrotonda al minuto (ADR-0012). Se ne consumano il meno possibile.
+Le regole dell'ADR-0012 sono nate quando il repository era privato e i minuti contati (Windows 2, macOS 10, ogni job arrotondato al minuto). Da pubblico i runner standard sono gratuiti (ADR-0014), ma le regole restano finché Giulio non le rivede: se ne consumano il meno possibile.
 
 - I controlli si fanno prima in locale: la CI conferma, non è il banco di prova. Un push per PR quando si può; le correzioni si raggruppano in un push solo. Niente `gh run rerun` senza un motivo.
 - L'etichetta `macos` si mette aprendo la PR (`gh pr create --label macos`) solo se tocca codice `#[cfg(target_os = "macos")]`, il codice comune da cui dipende, le dipendenze, oppure è una PR di rilascio. Senza etichetta il job macOS non parte.
