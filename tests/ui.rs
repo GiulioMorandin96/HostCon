@@ -8,7 +8,7 @@ use hostcon::app::{Dialog, HostConApp, MessageKind};
 use hostcon::model::{Catalog, FolderIcon, Host, Protocol};
 use hostcon::reachability::Reach;
 use hostcon::session::{Job, Recorder};
-use hostcon::settings::{Accent, Settings};
+use hostcon::settings::{Accent, Settings, StartView};
 use hostcon::text;
 use hostcon::update::{Check, Release, Version};
 use hostcon::view::Filter;
@@ -795,4 +795,32 @@ fn the_export_lets_a_folder_be_left_out() {
     };
     assert!(form.selection.folders.is_empty());
     assert_eq!(form.selection.hosts, [kept].into());
+}
+
+#[test]
+fn the_side_list_starts_on_the_group_chosen_in_the_settings() {
+    let catalog = sample();
+    let clients = catalog.folders()[0].id;
+    let mut harness = harness(catalog.clone());
+    harness.get_by_label(text::SETTINGS).click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::ComboBox, text::SETTING_START_VIEW)
+        .click();
+    harness.run();
+    // The side list has its own «Clienti»: the choice is the one in the open list.
+    harness
+        .query_all_by_label("Clienti")
+        .last()
+        .expect("no folder among the choices")
+        .click();
+    harness.run();
+    harness.get_by_label(text::SAVE).click();
+    harness.run();
+    let settings = harness.state().settings.clone();
+    assert_eq!(settings.start_view, StartView::Folder(clients));
+    // Already open, HostCon stays where it is; the next start opens on the folder.
+    assert_eq!(harness.state().filter, Filter::All);
+    let next = HostConApp::with_catalog(catalog, None).with_settings(settings, None);
+    assert_eq!(next.filter, Filter::Folder(clients));
 }

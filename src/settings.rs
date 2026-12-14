@@ -1,8 +1,28 @@
 //! The app's own settings, kept in `settings.toml` next to the connections: the reachability
-//! check, the theme and its accent colour, the previews of the remote desktops and the VNC viewer. Pure data with defaults: reading and writing the file
+//! check, the theme and its accent colour, the previews of the remote desktops, the VNC viewer
+//! and the group shown at start. Pure data with defaults: reading and writing the file
 //! is in `store`. No secrets here, as in `connections.toml`.
 
 use serde::{Deserialize, Serialize};
+
+use crate::model::Id;
+
+/// The group of hosts the side list shows when HostCon starts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StartView {
+    #[default]
+    All,
+    Favorites,
+    /// A folder of `connections.toml`, by its id.
+    Folder(Id),
+}
+
+impl StartView {
+    fn is_default(&self) -> bool {
+        *self == StartView::default()
+    }
+}
 
 /// Version of the settings file written by this build.
 pub const SETTINGS_VERSION: u32 = 1;
@@ -77,6 +97,9 @@ pub struct Settings {
     /// The VNC viewer program; `None` looks for a known one where it is usually installed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vnc_viewer: Option<String>,
+    /// Left out of the file while it is the default, so that older builds still read it.
+    #[serde(skip_serializing_if = "StartView::is_default")]
+    pub start_view: StartView,
 }
 
 impl Default for Settings {
@@ -88,6 +111,7 @@ impl Default for Settings {
             accent: Accent::Blue,
             previews: true,
             vnc_viewer: None,
+            start_view: StartView::All,
         }
     }
 }
@@ -130,5 +154,18 @@ mod tests {
         assert!(text.contains("accent = \"purple\"\n"));
         let back: Settings = toml::from_str(&text).unwrap();
         assert_eq!(back.accent, Accent::Purple);
+    }
+
+    #[test]
+    fn a_chosen_start_view_is_kept() {
+        for start_view in [StartView::Favorites, StartView::Folder(7)] {
+            let settings = Settings {
+                start_view,
+                ..Settings::default()
+            };
+            let text = toml::to_string_pretty(&settings).unwrap();
+            let back: Settings = toml::from_str(&text).unwrap();
+            assert_eq!(back.start_view, start_view, "{text}");
+        }
     }
 }

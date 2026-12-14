@@ -2,6 +2,7 @@
 //! Pure functions over the catalog: no UI code here, so they are unit-tested.
 
 use crate::model::{Catalog, Host, Id, Protocol};
+use crate::settings::StartView;
 
 /// The group of hosts selected in the side list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,6 +11,17 @@ pub enum Filter {
     Favorites,
     /// A folder and everything below it.
     Folder(Id),
+}
+
+/// The filter HostCon starts with: the one chosen in the settings, or «Tutte» when that
+/// folder is gone.
+pub fn start_filter(catalog: &Catalog, start: StartView) -> Filter {
+    match start {
+        StartView::All => Filter::All,
+        StartView::Favorites => Filter::Favorites,
+        StartView::Folder(id) if catalog.folder(id).is_some() => Filter::Folder(id),
+        StartView::Folder(_) => Filter::All,
+    }
 }
 
 /// True when every word of `query` appears in the name, the address or the notes.
@@ -239,5 +251,24 @@ mod tests {
         assert_eq!(tree.len(), 3);
         assert_eq!(tree[1], (clients, 0));
         assert_eq!(tree[2], (rossi, 1));
+    }
+
+    #[test]
+    fn the_start_filter_falls_back_to_all_without_its_folder() {
+        let (mut catalog, clients, rossi) = sample();
+        assert_eq!(start_filter(&catalog, StartView::All), Filter::All);
+        assert_eq!(
+            start_filter(&catalog, StartView::Favorites),
+            Filter::Favorites
+        );
+        assert_eq!(
+            start_filter(&catalog, StartView::Folder(rossi)),
+            Filter::Folder(rossi)
+        );
+        catalog.remove_folder(clients).unwrap();
+        assert_eq!(
+            start_filter(&catalog, StartView::Folder(rossi)),
+            Filter::All
+        );
     }
 }

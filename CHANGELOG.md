@@ -4,6 +4,8 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+- Scheda all'avvio: in «Impostazioni» › «All'avvio mostra» si sceglie da dove parte la colonna di sinistra quando si apre HostCon: «Tutte» (di serie, come prima), «Preferiti» oppure una cartella. Se quella cartella viene eliminata si torna a «Tutte». Su uno schermo basso le impostazioni ora scorrono, e «Esporta…», gli aggiornamenti e «Salva» restano sempre in vista (#95).
+
 ## 0.4.0 — 2026-12-13
 
 - Tasto Windows sulla macchina remota: con una sessione Desktop remoto in primo piano, il tasto Windows apre il menu Start della macchina remota invece di quello del tuo PC; lo stesso vale per Alt+Tab, Win+E e le altre combinazioni di sistema, anche in una finestra e non più solo a schermo intero. Per usarle sul tuo PC basta cliccare fuori dalla sessione, nell'interfaccia di HostCon. Ctrl+Alt+Canc resta locale, come in Windows (#85).
