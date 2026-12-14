@@ -197,3 +197,16 @@ Formato: contesto, decisione, conseguenze. Una decisione non si cancella: si sup
 - Solo `std` (`UnixListener`) e `getrandom`, già presente: nessuna dipendenza nuova.
 
 **Conseguenze.** Un programma dell'utente che legge l'ambiente di `ssh` mentre questo aspetta la password potrebbe usare il gettone per primo: in quel caso `ssh` non riceve nulla e il tentativo fallisce. Il rischio resta limitato a pochi istanti e a un solo host. Su Mac, chiudere HostCon con un terminale esterno ancora alla richiesta della password lo lascia senza risposta.
+
+## ADR-0014 — Repository pubblico, licenza MIT, contributi esterni (2026-12-15)
+
+**Contesto.** Issue #99. Giulio vuole accettare Issue e PR da altri. Supera il punto «Scartati: rendere pubblico il repository» dell'ADR-0012. Prima del passaggio è stata controllata tutta la cronologia che diventa visibile (rami, tag, `refs/pull/*` delle PR unite, file cancellati, immagini, Issue, commenti e note dei rilasci): nessuna password, chiave, token o host reale.
+
+**Decisione.**
+- **Licenza MIT** (`LICENSE`, `license = "MIT"` in `Cargo.toml`): corta, compatibile con tutte le licenze ammesse in `deny.toml`. I contributi entrano con la stessa licenza.
+- **Regole per chi contribuisce** in `CONTRIBUTING.md`, modelli per Issue e PR in `.github`. Chi contribuisce da un fork chiama il ramo `<utente>/<numero>-<funzione>`.
+- **`main` protetto** da una regola del repository: si entra solo da PR, con i controlli `fmt, clippy, test` e `cargo deny` verdi e la revisione del proprietario del codice (`.github/CODEOWNERS`). Giulio, come amministratore, può unire le proprie PR senza una seconda revisione e quelle di sola documentazione, che non avviano la CI; il push diretto su `main` resta vietato a tutti.
+- **Actions dei fork solo dopo approvazione**, per ogni contributore esterno. I segreti (`RELEASES_TOKEN`) si usano solo sui tag e le PR da fork non li ricevono.
+- **Segnalazioni di sicurezza in privato** con «Report a vulnerability» di GitHub, non nelle Issue.
+
+**Conseguenze.** Il codice e la cronologia sono visibili a tutti, compreso l'indirizzo email di Giulio nei commit più vecchi (accettato: toglierlo richiederebbe di riscrivere la storia, e i `refs/pull/*` non si riscrivono). Su un repository pubblico i runner standard di Actions sono gratuiti: le regole dell'ADR-0012 restano finché Giulio non decide di rivederle. `HostCon-releases` resta la fonte degli aggiornamenti (ADR-0011).

@@ -1,0 +1,48 @@
+name: Errore
+description: Qualcosa non funziona come dovrebbe.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Non scrivere password, chiavi, token, né nomi o indirizzi dei tuoi host reali: usa `*.lab.test`, `example.test` o `10.0.0.x`.
+        Una falla di sicurezza non va qui: usa «Security» › «Report a vulnerability».
+  - type: input
+    id: versione
+    attributes:
+      label: Versione di HostCon
+      description: In «Impostazioni», in basso.
+      placeholder: "0.4.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: sistema
+    attributes:
+      label: Sistema
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS (Apple Silicon)
+    validations:
+      required: true
+  - type: textarea
+    id: passi
+    attributes:
+      label: Cosa hai fatto
+      description: I passi per far succedere l'errore.
+      placeholder: |
+        1. Nuova connessione SSH verso `nas.lab.test`
+        2. Doppio clic
+    validations:
+      required: true
+  - type: textarea
+    id: atteso
+    attributes:
+      label: Cosa ti aspettavi e cosa è successo
+    validations:
+      required: true
+  - type: textarea
+    id: altro
+    attributes:
+      label: Altro
+      description: Schermate o messaggi di errore, senza dati reali.

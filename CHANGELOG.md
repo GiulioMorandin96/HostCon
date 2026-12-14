@@ -4,6 +4,8 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+- HostCon è open source, con licenza MIT: il codice è su GitHub e chiunque può segnalare un errore, proporre una funzione o mandare una correzione seguendo `CONTRIBUTING.md`. Le falle di sicurezza si segnalano in privato (#99).
+
 ## 0.4.1 — 2026-12-15
 
 - Scheda all'avvio: in «Impostazioni» › «All'avvio mostra» si sceglie da dove parte la colonna di sinistra quando si apre HostCon: «Tutte» (di serie, come prima), «Preferiti» oppure una cartella. Se quella cartella viene eliminata si torna a «Tutte». Su uno schermo basso le impostazioni ora scorrono, e «Esporta…», gli aggiornamenti e «Salva» restano sempre in vista (#95).

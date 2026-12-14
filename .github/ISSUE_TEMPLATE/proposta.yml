@@ -1,0 +1,27 @@
+name: Proposta
+description: Una funzione nuova o un cambiamento.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        HostCon è minimale per scelta: una funzione si aggiunge quando serve a un caso reale. Aspetta una risposta qui prima di scrivere codice.
+  - type: textarea
+    id: caso
+    attributes:
+      label: Il caso reale
+      description: Cosa stai cercando di fare e perché oggi non si può, o costa troppa fatica.
+    validations:
+      required: true
+  - type: textarea
+    id: proposta
+    attributes:
+      label: Cosa proponi
+      description: Il minimo che risolverebbe il caso.
+    validations:
+      required: true
+  - type: textarea
+    id: alternative
+    attributes:
+      label: Alternative
+      description: Altri modi a cui hai pensato, se ce ne sono.
