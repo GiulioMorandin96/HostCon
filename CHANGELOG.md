@@ -4,6 +4,8 @@ Le novità di HostCon, dalla più recente. Una riga per PR, scritta per chi usa 
 
 ## Non ancora rilasciato
 
+## 0.4.1 — 2026-12-15
+
 - Scheda all'avvio: in «Impostazioni» › «All'avvio mostra» si sceglie da dove parte la colonna di sinistra quando si apre HostCon: «Tutte» (di serie, come prima), «Preferiti» oppure una cartella. Se quella cartella viene eliminata si torna a «Tutte». Su uno schermo basso le impostazioni ora scorrono, e «Esporta…», gli aggiornamenti e «Salva» restano sempre in vista (#95).
 
 ## 0.4.0 — 2026-12-13
