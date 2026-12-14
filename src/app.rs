@@ -13,7 +13,7 @@ use eframe::egui;
 use crate::export::{self, Backup, ExportError};
 use crate::import::{self, ImportError, Plan};
 use crate::reachability::{Reach, Reachability, Target};
-use crate::settings::{Accent, Settings, Theme};
+use crate::settings::{Accent, Settings, StartView, Theme};
 
 use crate::model::{Catalog, FolderIcon, Host, Id, Protocol, RdpOptions, SshOptions, WebOptions};
 use crate::preview::Thumbnail;
@@ -28,7 +28,7 @@ use crate::session::{
 };
 use crate::terminal_view::TerminalView;
 use crate::update::{self, Check, Release, UpdateError};
-use crate::view::Filter;
+use crate::view::{self, Filter};
 use crate::{store, text, ui};
 
 pub const APP_NAME: &str = "HostCon";
@@ -511,6 +511,8 @@ pub struct SettingsForm {
     pub previews: bool,
     /// Path of the VNC viewer; empty looks for a known one.
     pub vnc_viewer: String,
+    /// The group shown at start.
+    pub start_view: StartView,
     pub error: Option<String>,
 }
 
@@ -616,8 +618,10 @@ impl HostConApp {
         app.with_previews_folder(store::previews_folder().ok())
     }
 
-    /// Uses these settings; with a path, changes to them are saved there.
+    /// Uses these settings; with a path, changes to them are saved there. The side list
+    /// starts on the group they choose.
     pub fn with_settings(mut self, settings: Settings, path: Option<PathBuf>) -> Self {
+        self.filter = view::start_filter(&self.catalog, settings.start_view);
         self.settings = settings;
         self.settings_path = path;
         self
@@ -790,6 +794,7 @@ impl HostConApp {
                     accent: self.settings.accent,
                     previews: self.settings.previews,
                     vnc_viewer: self.settings.vnc_viewer.clone().unwrap_or_default(),
+                    start_view: self.settings.start_view,
                     error: None,
                 }));
             }
@@ -1646,6 +1651,17 @@ impl HostConApp {
                     {
                         self.filter = Filter::All;
                     }
+                    // A start folder that is gone goes back to «Tutte», so that a folder
+                    // made later with the same id does not take its place by chance.
+                    if let StartView::Folder(start) = self.settings.start_view
+                        && self.catalog.folder(start).is_none()
+                    {
+                        let mut settings = self.settings.clone();
+                        settings.start_view = StartView::All;
+                        if let Err(why) = self.take_settings(settings) {
+                            self.show_error(text::settings_save_failed(&why));
+                        }
+                    }
                     self.close_tabs_of_missing_hosts();
                     self.persist();
                 }
@@ -1732,6 +1748,7 @@ impl HostConApp {
                 settings.previews = form.previews;
                 settings.vnc_viewer =
                     Some(form.vnc_viewer.trim().to_owned()).filter(|v| !v.is_empty());
+                settings.start_view = form.start_view;
                 if let Err(why) = self.take_settings(settings) {
                     form.error = Some(text::settings_save_failed(&why));
                     self.dialog = Some(Dialog::Settings(form));
@@ -3060,6 +3077,11 @@ mod tests {
         form.name = "Clienti".into();
         app.apply(Action::ConfirmDialog);
         let folder = app.catalog.folders()[0].id;
+        // Chosen as the start view: a new start opens on it.
+        let mut settings = Settings::default();
+        settings.start_view = StartView::Folder(folder);
+        let mut app = app.with_settings(settings, None);
+        assert_eq!(app.filter, Filter::Folder(folder));
 
         app.apply(Action::SelectFilter(Filter::Folder(folder)));
         let host = add_host(&mut app, "srv", "h");
@@ -3072,6 +3094,7 @@ mod tests {
         app.apply(Action::ConfirmDialog);
         assert!(app.catalog.folders().is_empty() && app.catalog.hosts().is_empty());
         assert_eq!(app.filter, Filter::All);
+        assert_eq!(app.settings.start_view, StartView::All);
         assert!(app.tabs.is_empty());
     }
 

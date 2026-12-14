@@ -16,7 +16,7 @@ use crate::import::{Plan, Source};
 use crate::model::{Catalog, FolderIcon, Host, Id, Protocol};
 use crate::reachability::Reach;
 use crate::secrets::Profile;
-use crate::settings::{Accent, Theme};
+use crate::settings::{Accent, StartView, Theme};
 use crate::terminal_view::{self, Keyboard};
 use crate::text;
 use crate::view::{self, Filter};
@@ -798,7 +798,7 @@ fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
                     can_install: app.can_install,
                     sessions: app.tabs.len(),
                 };
-                settings_form(ui, form, &update, actions);
+                settings_form(ui, catalog, form, &update, actions);
                 Some(text::SAVE)
             }
             Dialog::Import(plan) => {
@@ -847,12 +847,35 @@ fn dialog(app: &mut HostConApp, ctx: &egui::Context, actions: &mut Vec<Action>) 
 /// The few settings, and the list of shortcuts.
 fn settings_form(
     ui: &mut egui::Ui,
+    catalog: &Catalog,
     form: &mut SettingsForm,
     update: &Updates,
     actions: &mut Vec<Action>,
 ) {
     ui.heading(text::SETTINGS);
     ui.add_space(6.0);
+    // On a low screen the choices scroll, and the buttons below stay in sight.
+    let room = (ui.ctx().content_rect().height() - 220.0).max(160.0);
+    egui::ScrollArea::vertical()
+        .max_height(room)
+        .auto_shrink([false, true])
+        .show(ui, |ui| settings_choices(ui, catalog, form));
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        if ui.button(text::EXPORT).clicked() {
+            actions.push(Action::Export);
+        }
+        ui.add(egui::Label::new(RichText::new(text::EXPORT_HINT).weak()).wrap());
+    });
+    ui.add_space(10.0);
+    update_row(ui, update, actions);
+    if let Some(error) = &form.error {
+        ui.colored_label(ui.visuals().error_fg_color, error);
+    }
+}
+
+/// The settings themselves and the list of shortcuts.
+fn settings_choices(ui: &mut egui::Ui, catalog: &Catalog, form: &mut SettingsForm) {
     ui.checkbox(&mut form.reachability, text::SETTING_REACHABILITY);
     ui.weak(text::SETTING_REACHABILITY_HINT);
     ui.add_space(8.0);
@@ -880,6 +903,38 @@ fn settings_form(
     });
     ui.add_space(8.0);
     ui.horizontal(|ui| {
+        let label = ui.label(text::SETTING_START_VIEW);
+        let mut choices: Vec<(StartView, egui::WidgetText)> = vec![
+            (StartView::All, text::ALL.into()),
+            (StartView::Favorites, text::FAVORITES.into()),
+        ];
+        choices.extend(
+            folder_choices(ui, catalog)
+                .into_iter()
+                .filter_map(|(id, label)| id.map(|id| (StartView::Folder(id), label))),
+        );
+        // A folder that is gone shows as «Tutte», which is where HostCon starts then.
+        if !choices.iter().any(|(view, _)| *view == form.start_view) {
+            form.start_view = StartView::All;
+        }
+        let current = choices
+            .iter()
+            .find(|(view, _)| *view == form.start_view)
+            .map(|(_, label)| label.clone())
+            .unwrap_or_default();
+        egui::ComboBox::from_id_salt("start_view")
+            .selected_text(current)
+            .width(240.0)
+            .show_ui(ui, |ui| {
+                for (view, label) in choices {
+                    ui.selectable_value(&mut form.start_view, view, label);
+                }
+            })
+            .response
+            .labelled_by(label.id);
+    });
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
         let label = ui.label(text::SETTING_VNC_VIEWER);
         ui.add(
             egui::TextEdit::singleline(&mut form.vnc_viewer)
@@ -901,18 +956,6 @@ fn settings_form(
             }
         });
     ui.weak(text::SHORTCUTS_NOTE);
-    ui.add_space(10.0);
-    ui.horizontal(|ui| {
-        if ui.button(text::EXPORT).clicked() {
-            actions.push(Action::Export);
-        }
-        ui.add(egui::Label::new(RichText::new(text::EXPORT_HINT).weak()).wrap());
-    });
-    ui.add_space(10.0);
-    update_row(ui, update, actions);
-    if let Some(error) = &form.error {
-        ui.colored_label(ui.visuals().error_fg_color, error);
-    }
 }
 
 /// What the settings need to know about updates.

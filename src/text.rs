@@ -439,6 +439,7 @@ pub const SETTING_PREVIEWS_HINT: &str = "Qualche secondo dopo l'accesso, e quand
      solo su questo PC. Spento, non ne scatta più e cancella quelle salvate.";
 pub const SETTING_THEME: &str = "Tema";
 pub const SETTING_ACCENT: &str = "Accento";
+pub const SETTING_START_VIEW: &str = "All'avvio mostra";
 pub const SETTING_VNC_VIEWER: &str = "Visualizzatore VNC";
 #[cfg(windows)]
 pub const SETTING_VNC_VIEWER_HINT: &str = "vuoto = cerca TightVNC, TigerVNC, RealVNC o UltraVNC";
